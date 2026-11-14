@@ -1284,6 +1284,7 @@ export type Database = {
           avatar_url: string | null
           chunk_summary_prompt: string | null
           created_at: string
+          default_system_prompt: string | null
           display_name: string | null
           enable_agentic_transcript_recall_default: boolean
           enable_chat_usage_stats: boolean
@@ -1310,6 +1311,7 @@ export type Database = {
           avatar_url?: string | null
           chunk_summary_prompt?: string | null
           created_at?: string
+          default_system_prompt?: string | null
           display_name?: string | null
           enable_agentic_transcript_recall_default?: boolean
           enable_chat_usage_stats?: boolean
@@ -1335,6 +1337,7 @@ export type Database = {
           avatar_url?: string | null
           chunk_summary_prompt?: string | null
           created_at?: string
+          default_system_prompt?: string | null
           display_name?: string | null
           enable_agentic_transcript_recall_default?: boolean
           enable_chat_usage_stats?: boolean

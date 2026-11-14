@@ -7,6 +7,7 @@ import type { PrefixSummaryState } from '@/lib/chat-memory/prefix-summary-state'
 import { loadMemoryState } from '@/lib/chat-memory/load-memory-state'
 import { resolveChatInputTokenLimit } from '@/lib/chat/runtime-limits'
 import { getGlobalSystemPrompt } from '@/lib/chat/global-system-prompt'
+import { normalizeSystemPromptValue } from '@/lib/chat/system-prompt-override'
 import type { ChatGenerationJobPayload } from '@/lib/chat/job-payload'
 import { applyBilingualContext, isBilingualEnabled } from '@/lib/chat/bilingual-context'
 import {
@@ -46,7 +47,10 @@ type RunnerApiKeyRow = Pick<
   ApiKey,
   'provider' | 'vault_secret_name' | 'service_tier' | 'reasoning_effort'
 >
-type RunnerProfileRow = Pick<Profile, 'enable_agentic_transcript_recall_default'>
+type RunnerProfileRow = Pick<
+  Profile,
+  'default_system_prompt' | 'enable_agentic_transcript_recall_default'
+>
 type RunnerChatRow = Pick<
   Chat,
   | 'id'
@@ -331,7 +335,7 @@ export async function loadChatJobExecutionContext({
   const profileQueryStart = performance.now()
   const profileQueryPromise = supabase
     .from('profiles')
-    .select<'enable_agentic_transcript_recall_default'>('enable_agentic_transcript_recall_default')
+    .select('default_system_prompt, enable_agentic_transcript_recall_default')
     .eq('id', userId)
     .maybeSingle<RunnerProfileRow>()
     .then((result) => {
@@ -355,7 +359,7 @@ export async function loadChatJobExecutionContext({
     throw new Error('Chat not found')
   }
   if (profileError) {
-    console.error('[Chat Job Runner] Failed to load ATR account default:', profileError.message)
+    console.error('[Chat Job Runner] Failed to load account defaults:', profileError.message)
   }
 
   const accountAgenticTranscriptRecallDefaultEnabled =
@@ -433,7 +437,8 @@ export async function loadChatJobExecutionContext({
     throw new Error('Character not found')
   }
 
-  const defaultSystemPrompt = getGlobalSystemPrompt()
+  const defaultSystemPrompt =
+    normalizeSystemPromptValue(profile?.default_system_prompt) ?? getGlobalSystemPrompt()
   const normalizedModelConfig = normalizeChatModelConfig(chat.model_config)
   const memoryConfig = resolveChatMemoryConfig(normalizedModelConfig)
   const agenticTranscriptRecall = resolveAgenticTranscriptRecallRuntimeConfig({

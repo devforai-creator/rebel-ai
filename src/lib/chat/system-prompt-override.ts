@@ -9,7 +9,7 @@ export function normalizeSystemPromptValue(value: string | null | undefined): st
 
 export function normalizeSystemPromptOverride(
   value: string | null | undefined,
-  defaultPrompt: string,
+  defaultPrompt?: string,
 ): string | null {
   const normalizedValue = normalizeSystemPromptValue(value)
   const normalizedDefaultPrompt = normalizeSystemPromptValue(defaultPrompt)
@@ -25,16 +25,9 @@ export function normalizeSystemPromptOverride(
   return normalizedValue
 }
 
-export function hasCustomSystemPromptOverride(
-  value: string | null | undefined,
-  defaultPrompt: string,
-): boolean {
-  return normalizeSystemPromptOverride(value, defaultPrompt) !== null
-}
-
 export function parseSystemPromptOverrideInput(
   rawPrompt: unknown,
-  defaultPrompt: string,
+  defaultPrompt?: string,
 ): { success: true; systemPrompt: string | null } | { success: false } {
   if (typeof rawPrompt !== 'string' && rawPrompt !== null) {
     return { success: false }

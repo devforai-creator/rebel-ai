@@ -47,7 +47,7 @@ describe('SystemPromptEditorButton', () => {
       <SystemPromptEditorButton
         chatId="chat-1"
         initialPrompt="custom prompt"
-        defaultPrompt="default prompt"
+        accountDefaultPrompt="default prompt"
       />,
     )
 
@@ -55,17 +55,32 @@ describe('SystemPromptEditorButton', () => {
     expect(html).toContain('Custom')
   })
 
-  it('does not show a custom badge when the stored value matches the default prompt', () => {
+  it('keeps the custom badge when the stored override matches the account default', () => {
     const html = renderToStaticMarkup(
       <SystemPromptEditorButton
         chatId="chat-1"
         initialPrompt="  default prompt  "
-        defaultPrompt="default prompt"
+        accountDefaultPrompt="default prompt"
       />,
     )
 
     expect(html).toContain('System Prompt')
-    expect(html).not.toContain('Custom')
+    expect(html).toContain('Custom')
+  })
+
+  it.each([
+    ['default prompt', 'Account Default'],
+    [null, 'App Default'],
+  ])('shows the inherited source for account prompt %s', (accountDefaultPrompt, expected) => {
+    const html = renderToStaticMarkup(
+      <SystemPromptEditorButton
+        chatId="chat-1"
+        initialPrompt={null}
+        accountDefaultPrompt={accountDefaultPrompt}
+      />,
+    )
+
+    expect(html).toContain(expected)
   })
 })
 

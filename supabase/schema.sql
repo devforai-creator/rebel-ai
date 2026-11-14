@@ -9091,3 +9091,13 @@ ALTER TABLE public.profiles
 COMMENT ON COLUMN public.profiles.summary_reasoning_effort IS
   'Independent reasoning preference for summaries, higher-level summaries and fact extraction. Model capabilities are validated on save and invocation. Default preserves provider/model behavior.';
 
+
+
+-- >>> 999010_account_default_system_prompt.sql
+
+ALTER TABLE public.profiles
+  ADD COLUMN default_system_prompt text;
+
+COMMENT ON COLUMN public.profiles.default_system_prompt IS
+  'Default system prompt for this account''s chats. NULL uses the application default.';
+

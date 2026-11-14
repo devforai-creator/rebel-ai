@@ -238,6 +238,43 @@ describe.skipIf(shouldSkip)('RLS Policy Tests', () => {
   })
 
   describe('profiles table RLS', () => {
+    it('lets only the profile owner read and update the account system prompt', async () => {
+      const profileId = testData.userA.id
+      const prompt = 'Account instructions\nKeep the point of view consistent.'
+      const saved = await testData.userA.client
+        .from('profiles')
+        .update({ default_system_prompt: prompt })
+        .eq('id', profileId)
+        .select('default_system_prompt')
+        .single()
+      expect(saved.error).toBeNull()
+      expect(saved.data?.default_system_prompt).toBe(prompt)
+
+      const otherRead = await testData.userB.client
+        .from('profiles')
+        .select('default_system_prompt')
+        .eq('id', profileId)
+      expect(otherRead.error).toBeNull()
+      expect(otherRead.data).toEqual([])
+
+      const otherUpdate = await testData.userB.client
+        .from('profiles')
+        .update({ default_system_prompt: null })
+        .eq('id', profileId)
+        .select('id')
+      expect(otherUpdate.error).toBeNull()
+      expect(otherUpdate.data).toEqual([])
+
+      const cleared = await testData.userA.client
+        .from('profiles')
+        .update({ default_system_prompt: null })
+        .eq('id', profileId)
+        .select('default_system_prompt')
+        .single()
+      expect(cleared.error).toBeNull()
+      expect(cleared.data?.default_system_prompt).toBeNull()
+    })
+
     it('saves and clears the account draft model for its owner', async () => {
       const config = {
         apiKeyId: testData.apiKeyA.id,

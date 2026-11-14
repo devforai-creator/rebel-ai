@@ -2,6 +2,8 @@
 
 import { z } from 'zod'
 import { isKnownLLMProvider } from '@/lib/api-keys/provider-utils'
+import { BASE_GLOBAL_SYSTEM_PROMPT } from '@/lib/chat/global-system-prompt'
+import { parseSystemPromptOverrideInput } from '@/lib/chat/system-prompt-override'
 import {
   isReasoningPreference,
   supportsReasoningPreference,
@@ -84,6 +86,32 @@ function isSelectableProviderModel(provider: string, modelName: string | null): 
     isKnownLLMProvider(provider) &&
     listModelsByProvider(provider, { uiOnly: true }).some((model) => model.id === modelName)
   )
+}
+
+export async function updateDefaultSystemPrompt(
+  value: string | null,
+): Promise<BasicAccountActionResult> {
+  const context = await createAuthenticatedAccountContext({ error: 'Unauthorized' })
+  if ('error' in context) {
+    return context
+  }
+
+  const parsed = parseSystemPromptOverrideInput(value, BASE_GLOBAL_SYSTEM_PROMPT)
+  if (!parsed.success) {
+    return { error: 'Invalid system prompt.' }
+  }
+
+  const error = await updateProfileForUser({
+    ...context,
+    updates: { default_system_prompt: parsed.systemPrompt },
+    logLabel: '[Account] Failed to update the default system prompt:',
+  })
+  if (error) {
+    return { error: 'Failed to update the default system prompt.' }
+  }
+
+  revalidateAccountSettingsPage()
+  return { success: true }
 }
 
 export async function updateSummaryPrompts(

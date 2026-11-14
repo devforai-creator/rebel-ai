@@ -393,6 +393,35 @@ describe('account actions', () => {
     expect(result).toEqual({ error: 'Login required.', success: false })
   })
 
+  it('requires authentication to update the default system prompt', async () => {
+    const supabase = buildSupabase({ user: null })
+    createClientMock.mockResolvedValue(supabase)
+    const { updateDefaultSystemPrompt } = await import('./actions')
+
+    expect(await updateDefaultSystemPrompt('New prompt')).toEqual({ error: 'Unauthorized' })
+    expect(supabase.state.profileUpdateCalls).toEqual([])
+  })
+
+  it.each([
+    ['  New prompt  ', 'New prompt'],
+    ['   ', null],
+    [null, null],
+  ])('sets the authenticated account default for %j', async (input, expected) => {
+    const supabase = buildSupabase()
+    createClientMock.mockResolvedValue(supabase)
+    const { updateDefaultSystemPrompt } = await import('./actions')
+
+    expect(await updateDefaultSystemPrompt(input)).toEqual({ success: true })
+    expect(supabase.state.profileUpdateCalls).toEqual([
+      {
+        table: 'profiles',
+        payload: { default_system_prompt: expected },
+        filters: [['id', 'user-1']],
+      },
+    ])
+    expect(revalidatePathMock).toHaveBeenCalledWith('/dashboard/account')
+  })
+
   it('updates RAG settings with a validated voyage key', async () => {
     const supabase = buildSupabase()
     createClientMock.mockResolvedValue(supabase)

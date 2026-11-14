@@ -7,6 +7,7 @@ import {
 import {
   updateAgenticTranscriptRecallDefaultSettings as updateAgenticTranscriptRecallDefaultSettingsImpl,
   updateChatUsageSettings as updateChatUsageSettingsImpl,
+  updateDefaultSystemPrompt as updateDefaultSystemPromptImpl,
   updateRagSettings as updateRagSettingsImpl,
   updateReprocessSettings as updateReprocessSettingsImpl,
   updateSummaryModelPreference as updateSummaryModelPreferenceImpl,
@@ -27,6 +28,10 @@ export type {
   ReprocessSettingsState,
   SummaryModelPreferenceState,
   TranslationModelPreferenceState,
+}
+
+export async function updateDefaultSystemPrompt(value: string | null) {
+  return updateDefaultSystemPromptImpl(value)
 }
 
 export async function updateSummaryPrompts(

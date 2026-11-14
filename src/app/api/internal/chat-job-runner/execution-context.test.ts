@@ -385,6 +385,44 @@ describe('loadChatJobExecutionContext', () => {
     )
   })
 
+  it('resolves the latest account prompt and preserves explicit chat overrides', async () => {
+    const { loadChatJobExecutionContext } = await import('./execution-context')
+    const { buildSystemPrompt } =
+      await vi.importActual<typeof import('./system-prompt-builder')>('./system-prompt-builder')
+    buildSystemPromptMock.mockImplementation(buildSystemPrompt)
+    const supabase = createChatJobRunnerSupabaseMock({
+      profile: { id: 'user-1', default_system_prompt: 'First account prompt' },
+    })
+    const args = { supabase: supabase as never, payload: buildValidPayload(), timings: {} }
+
+    await loadChatJobExecutionContext(args)
+    expect(buildMemoryPlanMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ baseSystemPrompt: 'First account prompt\n\n---\n\nCHAR PROMPT' }),
+    )
+
+    await supabase
+      .from('profiles')
+      .update({ default_system_prompt: 'Second account prompt' })
+      .eq('id', 'user-1')
+    await loadChatJobExecutionContext(args)
+    expect(buildMemoryPlanMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ baseSystemPrompt: 'Second account prompt\n\n---\n\nCHAR PROMPT' }),
+    )
+
+    await supabase.from('chats').update({ custom_system_prompt: 'Chat prompt' }).eq('id', 'chat-1')
+    await loadChatJobExecutionContext(args)
+    expect(buildMemoryPlanMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ baseSystemPrompt: 'Chat prompt\n\n---\n\nCHAR PROMPT' }),
+    )
+
+    await supabase.from('chats').update({ custom_system_prompt: null }).eq('id', 'chat-1')
+    await supabase.from('profiles').update({ default_system_prompt: null }).eq('id', 'user-1')
+    await loadChatJobExecutionContext(args)
+    expect(buildMemoryPlanMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ baseSystemPrompt: 'GLOBAL\n\n---\n\nCHAR PROMPT' }),
+    )
+  })
+
   it('loads the current execution context before requesting the provider', async () => {
     const { loadChatJobExecutionContext } = await import('./execution-context')
     const supabase = createChatJobRunnerSupabaseMock()

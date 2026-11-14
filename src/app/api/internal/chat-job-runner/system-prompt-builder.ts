@@ -1,4 +1,5 @@
 import { formatStorySave, type StorySave } from '@/lib/character-saves/prompt'
+import { normalizeSystemPromptValue } from '@/lib/chat/system-prompt-override'
 
 export type RunnerCharacter = {
   id: string
@@ -31,11 +32,8 @@ export async function buildSystemPrompt({
   defaultSystemPrompt,
   customSystemPrompt,
 }: BuildSystemPromptArgs): Promise<string> {
-  const trimmedCustomSystemPrompt =
-    typeof customSystemPrompt === 'string' ? customSystemPrompt.trim() : ''
-  const trimmedDefaultSystemPrompt = defaultSystemPrompt.trim()
   const baseSystemPrompt =
-    trimmedCustomSystemPrompt.length > 0 ? trimmedCustomSystemPrompt : trimmedDefaultSystemPrompt
+    normalizeSystemPromptValue(customSystemPrompt) ?? defaultSystemPrompt.trim()
   const postHistoryInstructions =
     typeof character.post_history_instructions === 'string'
       ? character.post_history_instructions.trim()

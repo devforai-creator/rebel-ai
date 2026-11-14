@@ -2,7 +2,9 @@
 
 import React from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { BASE_GLOBAL_SYSTEM_PROMPT } from '@/lib/chat/global-system-prompt'
+import { updateDefaultSystemPrompt } from './actions'
 import AccountPage from './page'
 
 const { createClientMock, redirectMock, pushMock, refreshMock } = vi.hoisted(() => ({
@@ -41,6 +43,7 @@ vi.mock('./actions', () => ({
   deleteAccount: vi.fn(),
   updateAgenticTranscriptRecallDefaultSettings: vi.fn(),
   updateChatUsageSettings: vi.fn(),
+  updateDefaultSystemPrompt: vi.fn(),
   updateRagSettings: vi.fn(),
   updateReprocessSettings: vi.fn(),
   updateSummaryModelPreference: vi.fn(),
@@ -52,6 +55,7 @@ vi.mock('./user-draft-settings-actions', () => ({ updateUserDraftModelSettings: 
 type ProfileRow = {
   id: string
   display_name: string | null
+  default_system_prompt: string | null
   chunk_summary_prompt: string | null
   meta_summary_prompt: string | null
   fact_extraction_prompt: string | null
@@ -191,6 +195,7 @@ describe('account page', () => {
         profile: {
           id: 'user-1',
           display_name: 'Owner',
+          default_system_prompt: 'Account chat instructions',
           chunk_summary_prompt: 'Chunk prompt override',
           meta_summary_prompt: 'Meta prompt override',
           fact_extraction_prompt: 'Fact prompt override',
@@ -255,6 +260,10 @@ describe('account page', () => {
     render(await AccountPage())
 
     expect(screen.getByRole('heading', { name: 'Account Settings' })).toBeTruthy()
+    const prompt = screen.getByRole<HTMLTextAreaElement>('textbox', {
+      name: 'Default System Prompt',
+    })
+    expect(prompt.value).toBe('Account chat instructions')
     expect(screen.getByRole('heading', { name: '대필 모델' })).toBeTruthy()
     expect((screen.getByRole('combobox', { name: '대필 모델' }) as HTMLSelectElement).value).toBe(
       '',
@@ -304,5 +313,15 @@ describe('account page', () => {
         'input[name="enable_agentic_transcript_recall_default"][value="true"]',
       ),
     ).not.toBeNull()
+
+    vi.mocked(updateDefaultSystemPrompt).mockResolvedValue({ success: true })
+    fireEvent.change(prompt, { target: { value: ' Updated account instructions ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save Default System Prompt' }))
+    await waitFor(() => expect(prompt.value).toBe('Updated account instructions'))
+    expect(updateDefaultSystemPrompt).toHaveBeenLastCalledWith('Updated account instructions')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Use App Default' }))
+    await waitFor(() => expect(prompt.value).toBe(BASE_GLOBAL_SYSTEM_PROMPT))
+    expect(updateDefaultSystemPrompt).toHaveBeenLastCalledWith(null)
   })
 })

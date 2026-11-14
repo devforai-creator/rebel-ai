@@ -142,7 +142,7 @@ describe('POST /api/chats/[chatId]/system-prompt', () => {
     ])
   })
 
-  it('stores null when the submitted prompt matches the default prompt', async () => {
+  it('lets a chat use the app prompt as an explicit override', async () => {
     const supabase = buildSupabase({
       user: { id: 'user-1' },
       chats: [{ id: 'chat-1', user_id: 'user-1', custom_system_prompt: 'Old override' }],
@@ -162,7 +162,7 @@ describe('POST /api/chats/[chatId]/system-prompt', () => {
     expect(response.status).toBe(200)
     expect(body).toEqual({ success: true })
     expect(supabase.state.chats).toEqual([
-      { id: 'chat-1', user_id: 'user-1', custom_system_prompt: null },
+      { id: 'chat-1', user_id: 'user-1', custom_system_prompt: BASE_GLOBAL_SYSTEM_PROMPT.trim() },
     ])
   })
 

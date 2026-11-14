@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import DeleteAccountButton from './DeleteAccountButton'
+import DefaultSystemPromptEditor from './DefaultSystemPromptEditor'
 import SummaryPromptsEditor from './SummaryPromptsEditor'
 import SummaryModelSettingsForm from './SummaryModelSettingsForm'
 import RagSettingsForm from './RagSettingsForm'
@@ -17,7 +18,7 @@ import { isKnownLLMProvider } from '@/lib/api-keys/provider-utils'
 import type { SelectableLlmApiKey, VoyageEmbeddingsKeyOption } from './options'
 
 const ACCOUNT_PROFILE_SELECT_COLUMNS =
-  'display_name, chunk_summary_prompt, meta_summary_prompt, fact_extraction_prompt, enable_episodic_rag, enable_agentic_transcript_recall_default, enable_chat_usage_stats, voyage_embedding_api_key_id, summary_api_key_id, summary_model_name, summary_reasoning_effort, reprocess_prompt, reprocess_api_key_id, reprocess_model_name, translation_api_key_id, translation_model_name, user_draft_model_config'
+  'display_name, default_system_prompt, chunk_summary_prompt, meta_summary_prompt, fact_extraction_prompt, enable_episodic_rag, enable_agentic_transcript_recall_default, enable_chat_usage_stats, voyage_embedding_api_key_id, summary_api_key_id, summary_model_name, summary_reasoning_effort, reprocess_prompt, reprocess_api_key_id, reprocess_model_name, translation_api_key_id, translation_model_name, user_draft_model_config'
 
 export default async function AccountPage() {
   const supabase = await createClient()
@@ -93,7 +94,30 @@ export default async function AccountPage() {
           </div>
 
           <div className="px-6 py-8 space-y-8">
-            <section id="user-draft-settings" aria-labelledby="user-draft-heading">
+            <section id="default-system-prompt" aria-labelledby="default-system-prompt-heading">
+              <h2
+                id="default-system-prompt-heading"
+                className="text-lg font-semibold text-gray-900 dark:text-white"
+              >
+                Default System Prompt
+              </h2>
+              <p
+                id="default-system-prompt-description"
+                className="mt-2 text-sm text-gray-600 dark:text-gray-400"
+              >
+                Sets the prompt used before the character prompt in new and existing chats that use
+                the account default. Save an empty prompt to use the app default.
+              </p>
+              <div className="mt-4">
+                <DefaultSystemPromptEditor initialPrompt={profile?.default_system_prompt ?? null} />
+              </div>
+            </section>
+
+            <section
+              id="user-draft-settings"
+              aria-labelledby="user-draft-heading"
+              className="border-t border-gray-200 pt-8 dark:border-gray-700"
+            >
               <h2
                 id="user-draft-heading"
                 className="text-lg font-semibold text-gray-900 dark:text-white"

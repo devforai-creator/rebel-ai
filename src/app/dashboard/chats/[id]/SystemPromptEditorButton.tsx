@@ -1,64 +1,57 @@
 'use client'
 
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useId, useState } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import Button from '@/app/dashboard/components/Button'
 import SurfaceCard from '@/app/dashboard/components/SurfaceCard'
 import { createApiError } from '@/lib/http/api-contract'
-import {
-  hasCustomSystemPromptOverride,
-  normalizeSystemPromptOverride,
-} from '@/lib/chat/system-prompt-override'
+import { BASE_GLOBAL_SYSTEM_PROMPT } from '@/lib/chat/global-system-prompt'
+import { normalizeSystemPromptValue } from '@/lib/chat/system-prompt-override'
 
 interface Props {
   chatId: string
   initialPrompt: string | null
-  defaultPrompt: string
+  accountDefaultPrompt: string | null
   asMenuItem?: boolean
 }
 
 export default function SystemPromptEditorButton({
   chatId,
   initialPrompt,
-  defaultPrompt,
+  accountDefaultPrompt,
   asMenuItem = false,
 }: Props) {
   const router = useRouter()
+  const titleId = useId()
+  const descriptionId = useId()
   const [isOpen, setIsOpen] = useState(false)
-  const [value, setValue] = useState(
-    normalizeSystemPromptOverride(initialPrompt, defaultPrompt) ?? defaultPrompt,
-  )
+  const [savedPrompt, setSavedPrompt] = useState(normalizeSystemPromptValue(initialPrompt))
+  const [draft, setDraft] = useState<string | null>(null)
   const [isSaving, setIsSaving] = useState(false)
-  const [hasCustomPrompt, setHasCustomPrompt] = useState(
-    hasCustomSystemPromptOverride(initialPrompt, defaultPrompt),
-  )
+  const hasCustomPrompt = savedPrompt !== null
+  const accountPrompt = normalizeSystemPromptValue(accountDefaultPrompt)
+  const defaultPrompt = accountPrompt ?? BASE_GLOBAL_SYSTEM_PROMPT
 
   useEffect(() => {
-    const normalizedInitialPrompt = normalizeSystemPromptOverride(initialPrompt, defaultPrompt)
-    setValue(normalizedInitialPrompt ?? defaultPrompt)
-    setHasCustomPrompt(hasCustomSystemPromptOverride(initialPrompt, defaultPrompt))
-  }, [initialPrompt, defaultPrompt])
+    setSavedPrompt(normalizeSystemPromptValue(initialPrompt))
+  }, [initialPrompt])
 
-  const handleSave = async () => {
+  const handleSave = async (systemPrompt: string | null) => {
     setIsSaving(true)
     try {
-      const body = {
-        systemPrompt: normalizeSystemPromptOverride(value, defaultPrompt),
-      }
-
       const response = await fetch(`/api/chats/${chatId}/system-prompt`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ systemPrompt }),
       })
 
       if (!response.ok) {
         throw await createApiError(response, 'Failed to update system prompt')
       }
 
-      setHasCustomPrompt(body.systemPrompt !== null)
-      setValue(body.systemPrompt ?? defaultPrompt)
+      setSavedPrompt(systemPrompt)
       setIsOpen(false)
       router.refresh()
     } catch (error) {
@@ -69,14 +62,13 @@ export default function SystemPromptEditorButton({
     }
   }
 
-  const handleReset = () => {
-    setValue(defaultPrompt)
-  }
-
   return (
     <>
       <Button
-        onClick={() => setIsOpen(true)}
+        onClick={() => {
+          setDraft(savedPrompt)
+          setIsOpen(true)
+        }}
         variant={asMenuItem ? 'ghost' : hasCustomPrompt ? 'secondary' : 'ghost'}
         className={
           asMenuItem
@@ -96,12 +88,16 @@ export default function SystemPromptEditorButton({
             d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5M18.414 2.586a2 2 0 112.828 2.828L12 14l-4 1 1-4 9.414-9.414z"
           />
         </svg>
-        <span>System Prompt</span>
-        {hasCustomPrompt && (
-          <span className="inline-flex items-center rounded-full bg-blue-600 px-2 py-0.5 text-xs font-semibold text-white">
-            Custom
-          </span>
-        )}
+        <span>System Prompt</span>{' '}
+        <span
+          className={
+            hasCustomPrompt
+              ? 'rounded-full bg-blue-600 px-2 py-0.5 text-xs font-semibold text-white'
+              : 'rounded-full bg-gray-100 px-2 py-0.5 text-xs font-semibold text-gray-600 dark:bg-gray-700 dark:text-gray-200'
+          }
+        >
+          {hasCustomPrompt ? 'Custom' : accountPrompt ? 'Account Default' : 'App Default'}
+        </span>
       </Button>
 
       {isOpen && (
@@ -109,19 +105,27 @@ export default function SystemPromptEditorButton({
           <SurfaceCard
             padding="none"
             className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden shadow-xl"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={titleId}
           >
             <div className="flex items-center justify-between p-6 border-b border-gray-200 dark:border-gray-700">
               <div>
-                <h3 className="text-lg font-semibold text-gray-900 dark:text-white">
+                <h3 id={titleId} className="text-lg font-semibold text-gray-900 dark:text-white">
                   Edit System Prompt
                 </h3>
-                <p className="text-sm text-gray-500 dark:text-gray-400">
-                  This text is sent to the model before the character prompt. Saving an empty value
-                  will use the default global setting.
+                <p id={descriptionId} className="text-sm text-gray-500 dark:text-gray-400">
+                  Use a blank prompt to inherit the default from{' '}
+                  <Link href="/dashboard/account#default-system-prompt" className="underline">
+                    Account Settings
+                  </Link>
+                  .
                 </p>
               </div>
               <Button
                 onClick={() => setIsOpen(false)}
+                disabled={isSaving}
+                aria-label="Close system prompt editor"
                 variant="ghost"
                 size="icon"
                 className="rounded-full text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
@@ -139,26 +143,39 @@ export default function SystemPromptEditorButton({
 
             <div className="flex-1 overflow-y-auto p-6 space-y-4">
               <textarea
-                value={value}
-                onChange={(event) => setValue(event.target.value)}
+                aria-labelledby={titleId}
+                aria-describedby={descriptionId}
+                value={draft ?? defaultPrompt}
+                onChange={(event) => setDraft(event.target.value)}
+                disabled={isSaving}
                 rows={16}
                 className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 p-4 text-sm font-mono text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
-              <div className="text-xs text-gray-500 dark:text-gray-400">
-                - Click &quot;Reset to Default&quot; below to restore the default value.
-                <br />- Custom prompts only apply to the current chat.
-              </div>
             </div>
 
-            <div className="flex items-center justify-between gap-3 p-6 border-t border-gray-200 dark:border-gray-700">
-              <Button onClick={handleReset} variant="secondary" type="button">
-                Reset to Default
+            <div className="flex flex-wrap items-center justify-between gap-3 p-6 border-t border-gray-200 dark:border-gray-700">
+              <Button
+                onClick={() => void handleSave(null)}
+                disabled={isSaving || !hasCustomPrompt}
+                variant="secondary"
+                type="button"
+              >
+                Use Account Default
               </Button>
               <div className="flex items-center gap-2">
-                <Button onClick={() => setIsOpen(false)} variant="secondary" type="button">
+                <Button
+                  onClick={() => setIsOpen(false)}
+                  disabled={isSaving}
+                  variant="secondary"
+                  type="button"
+                >
                   Cancel
                 </Button>
-                <Button onClick={handleSave} disabled={isSaving} type="button">
+                <Button
+                  onClick={() => void handleSave(normalizeSystemPromptValue(draft))}
+                  disabled={isSaving || draft === savedPrompt}
+                  type="button"
+                >
                   {isSaving ? 'Saving...' : 'Save'}
                 </Button>
               </div>

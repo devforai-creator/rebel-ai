@@ -5,7 +5,6 @@ import {
   parseJsonRequest,
   requireAuthenticatedUser,
 } from '@/lib/http/api-contract'
-import { BASE_GLOBAL_SYSTEM_PROMPT } from '@/lib/chat/global-system-prompt'
 import { parseSystemPromptOverrideInput } from '@/lib/chat/system-prompt-override'
 import { z } from 'zod'
 
@@ -46,8 +45,7 @@ export async function POST(request: Request, context: Context) {
     if (!parsed.success) {
       return parsed.response
     }
-    const rawPrompt = parsed.data.systemPrompt
-    const normalizedPrompt = parseSystemPromptOverrideInput(rawPrompt, BASE_GLOBAL_SYSTEM_PROMPT)
+    const normalizedPrompt = parseSystemPromptOverrideInput(parsed.data.systemPrompt)
 
     if (!normalizedPrompt.success) {
       return createApiErrorResponse('Invalid systemPrompt', 400)

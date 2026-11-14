@@ -15,7 +15,6 @@ import { CHAT_MESSAGE_PAGE_SIZE } from '@/lib/chat/constants'
 import SystemPromptEditorButton from './SystemPromptEditorButton'
 import ChatPersonaWidget from './ChatPersonaWidget'
 import ChatSaveWidget from './ChatSaveWidget'
-import { BASE_GLOBAL_SYSTEM_PROMPT } from '@/lib/chat/global-system-prompt'
 import { normalizeChatModelConfig } from '@/lib/chat/model-config'
 import { parseUserDraftModelConfig } from '@/lib/chat/user-draft-model-config'
 import type { Json } from '@/types/database.types'
@@ -130,10 +129,11 @@ export default async function ChatPage({ params, searchParams }: Props) {
   const profileSettingsPromise = supabase
     .from('profiles')
     .select(
-      'enable_chat_usage_stats, enable_agentic_transcript_recall_default, user_draft_model_config',
+      'default_system_prompt, enable_chat_usage_stats, enable_agentic_transcript_recall_default, user_draft_model_config',
     )
     .eq('id', user.id)
     .maybeSingle<{
+      default_system_prompt: string | null
       enable_chat_usage_stats: boolean
       enable_agentic_transcript_recall_default: boolean
       user_draft_model_config: Json | null
@@ -241,7 +241,7 @@ export default async function ChatPage({ params, searchParams }: Props) {
         <SystemPromptEditorButton
           chatId={id}
           initialPrompt={chat.custom_system_prompt}
-          defaultPrompt={BASE_GLOBAL_SYSTEM_PROMPT}
+          accountDefaultPrompt={profileSettings?.default_system_prompt ?? null}
         />
         <DeleteChatButton chatId={id} chatTitle={chat.title} />
       </ChatHeader>

@@ -290,11 +290,26 @@ describe('Model Registry', () => {
       ).toBe(false)
     })
 
-    it('lists Claude Fable 5.1 after Claude Opus 5.5', () => {
-      const ids = listUiModelIdsByProvider('anthropic')
+    it('lists Fable models newest first after Claude Opus 5.5', () => {
+      expect(listUiModelIdsByProvider('anthropic').slice(0, 4)).toEqual([
+        'claude-opus-5-5',
+        'claude-fable-5-2',
+        'claude-fable-5-1',
+        'claude-fable-5',
+      ])
+    })
 
-      expect(ids[1]).toBe('claude-fable-5-1')
-      expect(ids).toContain('claude-fable-5')
+    it('matches Fable 5.2 before the Fable 5 family', () => {
+      expect(
+        findModelDefinition({
+          provider: 'anthropic',
+          modelName: 'global.anthropic.claude-fable-5-2',
+        }),
+      ).toMatchObject({
+        id: 'claude-fable-5-2',
+        displayName: 'Claude Fable 5.2',
+        features: { batchChat: true, promptCacheMinTokens: 512 },
+      })
     })
 
     it('has flat Fable 5.1 pricing and auto-only tool-choice capability', () => {

@@ -410,6 +410,31 @@ describe('estimateUsageCost', () => {
   })
 
   describe('Anthropic models', () => {
+    it.each([
+      ['standard', 0.016, 0.0016, 0.01, 0.016, 0.02],
+      ['batch', 0.008, 0.0008, 0.005, 0.008, 0.01],
+    ] as const)(
+      'calculates Claude Fable 5.2 %s prices including cache writes',
+      (serviceTier, input, cacheRead, cacheWrite5m, cacheWrite1h, output) => {
+        const result = estimateUsageCost({
+          provider: 'anthropic',
+          modelName: 'claude-fable-5-2',
+          serviceTier,
+          promptTokens: 2_000,
+          completionTokens: 500,
+          cachedInputTokens: 8_000,
+          cacheWrite5mTokens: 1_000,
+          cacheWrite1hTokens: 1_000,
+        })
+
+        expect(result?.uncachedPromptCost).toBeCloseTo(input, 6)
+        expect(result?.cachedInputCost).toBeCloseTo(cacheRead, 6)
+        expect(result?.cacheWrite5mCost).toBeCloseTo(cacheWrite5m, 6)
+        expect(result?.cacheWrite1hCost).toBeCloseTo(cacheWrite1h, 6)
+        expect(result?.completionCost).toBeCloseTo(output, 6)
+      },
+    )
+
     it('should calculate Claude Fable 5.1 pricing correctly', () => {
       const params: UsageCostParams = {
         provider: 'anthropic',

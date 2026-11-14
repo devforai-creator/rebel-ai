@@ -56,6 +56,18 @@ export const anthropicModelCatalog = defineProviderCatalog({
       },
     },
     {
+      id: 'claude-fable-5-2',
+      displayName: 'Claude Fable 5.2',
+      matches: { contains: ['claude-fable-5-2'] },
+      pricing: flatPricing({ input: 8, output: 40, cachedInput: 0.2 }),
+      features: {
+        anthropicThinking: 'adaptive-always-on',
+        batchChat: true,
+        promptCacheMinTokens: ANTHROPIC_CACHE_MIN_TOKENS.fable,
+        requiredToolChoice: false,
+      },
+    },
+    {
       id: 'claude-fable-5-1',
       displayName: 'Claude Fable 5.1',
       matches: { contains: ['claude-fable-5-1'] },

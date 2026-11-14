@@ -9,10 +9,14 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('Claude 5.5 SDK request contracts', () => {
-  it.each(['claude-sonnet-5-5', 'claude-haiku-5-5'])(
-    'sends a supported request and parses usage for %s',
-    async (modelName) => {
+describe('Claude SDK request contracts', () => {
+  it.each([
+    { modelName: 'claude-fable-5-2', toolChoice: 'auto', adaptiveThinking: true },
+    { modelName: 'claude-sonnet-5-5', toolChoice: 'auto', adaptiveThinking: false },
+    { modelName: 'claude-haiku-5-5', toolChoice: 'any', adaptiveThinking: false },
+  ])(
+    'sends a supported request and parses usage for $modelName',
+    async ({ modelName, toolChoice, adaptiveThinking }) => {
       const fetchMock = vi.fn().mockResolvedValue(
         Response.json({
           id: 'msg_test',
@@ -64,9 +68,16 @@ describe('Claude 5.5 SDK request contracts', () => {
       expect(body).toMatchObject({
         model: modelName,
         tools: [{ name: 'fetch_source_range' }],
-        tool_choice: { type: modelName === 'claude-sonnet-5-5' ? 'auto' : 'any' },
+        tool_choice: { type: toolChoice },
       })
-      expect(body).not.toHaveProperty('thinking')
+      if (adaptiveThinking) {
+        expect(body).toMatchObject({
+          thinking: { type: 'adaptive' },
+          output_config: { effort: 'low' },
+        })
+      } else {
+        expect(body).not.toHaveProperty('thinking')
+      }
       expect(body).not.toHaveProperty('temperature')
       expect(body).not.toHaveProperty('top_p')
       expect(body).not.toHaveProperty('top_k')

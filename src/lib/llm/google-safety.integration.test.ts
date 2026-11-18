@@ -3,10 +3,14 @@ import { generateText, streamText } from 'ai'
 import { buildLanguageModel } from './model-factory'
 import { getProviderOptions } from './provider-options'
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
 
 describe('Google safety settings SDK request contract', () => {
   it.each(['generate', 'stream'] as const)('sends explicit OFF filters for %s', async (mode) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     for (const modelName of ['gemini-2.5-flash', 'gemini-4-carbon', 'gemini-4-argon']) {
       const cached = modelName === 'gemini-2.5-flash'
       const response = {
@@ -54,5 +58,81 @@ describe('Google safety settings SDK request contract', () => {
       expect(body.serviceTier).toBe('flex')
       if (cached) expect(body.cachedContent).toBe('cachedContents/safety-test')
     }
+    expect(warn).not.toHaveBeenCalled()
+  })
+})
+
+describe.each(['generate', 'stream'] as const)('Google safety diagnostics for %s', (mode) => {
+  const modelId = 'gemini-4-carbon'
+  const options = () => ({
+    model: buildLanguageModel({ provider: 'google', modelName: modelId, apiKey: 'test-key' }),
+    prompt: 'private chat message',
+    maxRetries: 0,
+  })
+
+  it.each([
+    {
+      stage: 'input',
+      reason: 'PROHIBITED_CONTENT',
+      response: {
+        promptFeedback: {
+          blockReason: 'PROHIBITED_CONTENT',
+          blockReasonMessage: 'private prompt details',
+        },
+      },
+    },
+    {
+      stage: 'generation',
+      reason: 'SAFETY',
+      response: {
+        candidates: [{ finishReason: 'SAFETY', finishMessage: 'private response details' }],
+      },
+    },
+  ])('logs only the model and raw $stage block code', async ({ stage, reason, response }) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const event = `data: ${JSON.stringify(response)}\n\n`
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        mode === 'stream'
+          ? new Response(event + event, { headers: { 'content-type': 'text/event-stream' } })
+          : Response.json(response),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = mode === 'stream' ? streamText(options()) : await generateText(options())
+
+    expect(await result.finishReason).toBe('content-filter')
+    expect(warn.mock.calls).toEqual([
+      ['[Google Gemini] Content filtered', { modelId, stage, reason }],
+    ])
+  })
+
+  it('logs a structured block in an HTTP error while preserving the error', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const fetchMock = vi.fn().mockResolvedValue(
+      Response.json(
+        {
+          error: { code: 400, message: 'private error details', status: 'INVALID_ARGUMENT' },
+          promptFeedback: { blockReason: 'PROHIBITED_CONTENT' },
+        },
+        { status: 400 },
+      ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    if (mode === 'stream') {
+      const onError = vi.fn()
+      await streamText({ ...options(), onError }).consumeStream()
+      expect(onError).toHaveBeenCalledWith({ error: expect.objectContaining({ statusCode: 400 }) })
+    } else {
+      await expect(generateText(options())).rejects.toMatchObject({ statusCode: 400 })
+    }
+    expect(warn.mock.calls).toEqual([
+      [
+        '[Google Gemini] Content filtered',
+        { modelId, stage: 'input', reason: 'PROHIBITED_CONTENT' },
+      ],
+    ])
   })
 })

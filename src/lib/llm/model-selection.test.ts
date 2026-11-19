@@ -19,6 +19,7 @@ describe('LLM model selection', () => {
   it.each([
     ['gemini-4-carbon', 'Gemini 4 Carbon'],
     ['gemini-4-argon', 'Gemini 4 Argon'],
+    ['gemini-4-neon', 'Gemini 4 Neon'],
   ])('offers and preserves %s with an existing Google credential', (modelName, displayName) => {
     const credential: LlmCredentialOption = {
       id: 'google-key',

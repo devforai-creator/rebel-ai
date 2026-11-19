@@ -7,8 +7,9 @@ import { estimateUsageCost } from '@/lib/model-pricing'
 
 afterEach(() => vi.unstubAllGlobals())
 const prompt = [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'Hello' }] }]
+const gemini4Models = ['gemini-4-carbon', 'gemini-4-argon', 'gemini-4-neon']
 
-describe.each(['gemini-4-carbon', 'gemini-4-argon'])('%s Flex SDK contract', (modelName) => {
+describe.each(gemini4Models)('%s Flex SDK contract', (modelName) => {
   it.each(['standard', 'flex'] as const)(
     'sends %s at the request root and reads the returned tier',
     async (serviceTier) => {
@@ -121,7 +122,7 @@ describe.each(['gemini-4-carbon', 'gemini-4-argon'])('%s Flex SDK contract', (mo
   it('halves uncached input, cached input, visible output, and reasoning charges', () => {
     const params = {
       provider: 'google' as const,
-      pricingTimestamp: '2026-11-11T00:00:00Z',
+      pricingTimestamp: '2026-11-19T00:00:00Z',
       modelName,
       promptTokens: 10000,
       cachedInputTokens: 8000,

@@ -10,7 +10,11 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe.each(['gemini-4-carbon', 'gemini-4-argon'])('%s SDK request contract', (modelName) => {
+describe.each([
+  ['gemini-4-carbon', 1],
+  ['gemini-4-argon', 1],
+  ['gemini-4-neon', 1.5],
+])('%s SDK request contract', (modelName, priceMultiplier) => {
   it.each(['low', 'medium', 'high'] as const)(
     'sends %s thinking through the installed SDK',
     async (effort) => {
@@ -138,17 +142,17 @@ describe.each(['gemini-4-carbon', 'gemini-4-argon'])('%s SDK request contract', 
     })
     const cost = estimateUsageCost({
       provider: 'google',
-      pricingTimestamp: '2026-11-11T00:00:00Z',
+      pricingTimestamp: '2026-11-19T00:00:00Z',
       modelName,
       promptTokens: result.totalUsage.inputTokens,
       completionTokens: result.totalUsage.outputTokens,
       reasoningTokens: result.totalUsage.reasoningTokens,
       cachedInputTokens: result.totalUsage.cachedInputTokens,
     })
-    expect(cost?.promptCost).toBeCloseTo(0.0082, 10)
-    expect(cost?.cachedInputCost).toBeCloseTo(0.0016, 10)
-    expect(cost?.completionCost).toBeCloseTo(0.003, 10)
-    expect(cost?.reasoningCost).toBeCloseTo(0.011, 10)
-    expect(cost?.totalCost).toBeCloseTo(0.0238, 10)
+    expect(cost?.promptCost).toBeCloseTo(0.0082 * priceMultiplier, 10)
+    expect(cost?.cachedInputCost).toBeCloseTo(0.0016 * priceMultiplier, 10)
+    expect(cost?.completionCost).toBeCloseTo(0.003 * priceMultiplier, 10)
+    expect(cost?.reasoningCost).toBeCloseTo(0.011 * priceMultiplier, 10)
+    expect(cost?.totalCost).toBeCloseTo(0.0238 * priceMultiplier, 10)
   })
 })

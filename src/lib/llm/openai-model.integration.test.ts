@@ -7,7 +7,7 @@ afterEach(() => {
 })
 
 describe('OpenAI SDK request contract', () => {
-  describe.each(['gpt-6-luna', 'gpt-6.1-terra'])('%s requests', (modelName) => {
+  describe.each(['gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-sol'])('%s requests', (modelName) => {
     it.each(['standard', 'flex'] as const)(
       'sends reasoning and the explicit %s tier in Responses',
       async (serviceTier) => {
@@ -85,7 +85,7 @@ describe('OpenAI SDK request contract', () => {
       else expect(body.reasoning.effort).toBe(effort)
     },
   )
-  it.each(['gpt-6.1-sol', 'gpt-6.1-terra'])(
+  it.each(['gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6.2-sol'])(
     'uses Responses with supported reasoning, tools, and cache writes for %s',
     async (modelName) => {
       const fetchMock = vi.fn().mockResolvedValue(
@@ -137,6 +137,7 @@ describe('OpenAI SDK request contract', () => {
         providerOptions: getProviderOptions('openai', {
           modelName,
           promptCacheKey: 'cache-key',
+          conversationCache: true,
           reasoningEffort: 'none',
         }),
       })
@@ -150,6 +151,7 @@ describe('OpenAI SDK request contract', () => {
         reasoning: { effort: 'low' },
         service_tier: 'flex',
         prompt_cache_key: 'cache-key',
+        prompt_cache_options: { mode: 'explicit', ttl: '30m' },
         tools: [{ type: 'function', name: 'fetch_source_range' }],
       })
       expect(body).not.toHaveProperty('temperature')

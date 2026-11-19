@@ -28,8 +28,9 @@ function longContextPricing(rates: ModelPricingRateSet, solPriority = false): Mo
   }))
 }
 
+// https://developers.openai.com/api/docs/models/gpt-6.2-sol
 // https://developers.openai.com/api/docs/models/gpt-6.1-sol
-const OPENAI_GPT61_SOL_PRICING = longContextPricing(
+const OPENAI_GPT61_62_SOL_PRICING = longContextPricing(
   { input: 2, output: 10, cachedInput: 0.1, cacheWrite: 2.5, reasoning: 10 },
   true,
 )
@@ -62,10 +63,30 @@ export const openAIModelCatalog = defineProviderCatalog({
   },
   models: [
     {
+      id: 'gpt-6.2-sol',
+      displayName: 'GPT-6.2 Sol',
+      matches: { prefixes: ['gpt-6.2-sol-'] },
+      pricing: OPENAI_GPT61_62_SOL_PRICING,
+      features: {
+        flex: true,
+        promptCaching: 'standard',
+        reasoning: true,
+        reasoningControl: {
+          levels: ['low', 'medium', 'high', 'xhigh', 'max'],
+          defaultLevel: 'medium',
+        },
+        openai: {
+          promptCacheMode: 'explicit',
+          promptCacheRetention: 'omit',
+          minimumReasoningEffort: 'low',
+        },
+      },
+    },
+    {
       id: 'gpt-6.1-sol',
       displayName: 'GPT-6.1 Sol',
       matches: { prefixes: ['gpt-6.1-sol-'] },
-      pricing: OPENAI_GPT61_SOL_PRICING,
+      pricing: OPENAI_GPT61_62_SOL_PRICING,
       features: {
         flex: true,
         promptCaching: 'standard',

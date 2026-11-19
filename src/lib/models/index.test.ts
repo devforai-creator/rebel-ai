@@ -46,8 +46,7 @@ describe('Model Registry', () => {
 
       expect(Array.isArray(ids)).toBe(true)
       expect(ids.every((id) => typeof id === 'string')).toBe(true)
-      expect(ids[0]).toBe('gpt-6.1-sol')
-      expect(ids[1]).toBe('gpt-6.1-terra')
+      expect(ids.slice(0, 3)).toEqual(['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6.1-terra'])
       expect(ids).toContain('gpt-6-sol')
       expect(ids).toContain('gpt-5.6')
       expect(ids).toContain('gpt-5.4')

@@ -723,24 +723,26 @@ describe('estimateUsageCost', () => {
     it.each([
       { promptTokens: 272000, input: 2, cachedInput: 0.1, cacheWrite: 2.5, output: 10 },
       { promptTokens: 272001, input: 4, cachedInput: 0.2, cacheWrite: 5, output: 15 },
-    ])('uses GPT-6.1 Sol rates for the full $promptTokens-token request', (rates) => {
-      const estimate = estimateUsageCost({
-        provider: 'openai',
-        modelName: 'gpt-6.1-sol-2026-09-29',
-        promptTokens: rates.promptTokens,
-        completionTokens: 10000,
-        cachedInputTokens: 100000,
-        cacheWriteTokens: 10000,
-        reasoningTokens: 3000,
-      })
+    ])('uses GPT-6.1 and 6.2 Sol rates for the full $promptTokens-token request', (rates) => {
+      for (const modelName of ['gpt-6.1-sol-2026-09-29', 'gpt-6.2-sol']) {
+        const estimate = estimateUsageCost({
+          provider: 'openai',
+          modelName,
+          promptTokens: rates.promptTokens,
+          completionTokens: 10000,
+          cachedInputTokens: 100000,
+          cacheWriteTokens: 10000,
+          reasoningTokens: 3000,
+        })
 
-      expect(estimate?.promptCost).toBeCloseTo(
-        ((rates.promptTokens - 110000) * rates.input + 10000 * rates.cacheWrite) / 1000000,
-        8,
-      )
-      expect(estimate?.cachedInputCost).toBeCloseTo(0.1 * rates.cachedInput, 8)
-      expect(estimate?.completionCost).toBeCloseTo(0.007 * rates.output, 8)
-      expect(estimate?.reasoningCost).toBeCloseTo(0.003 * rates.output, 8)
+        expect(estimate?.promptCost).toBeCloseTo(
+          ((rates.promptTokens - 110000) * rates.input + 10000 * rates.cacheWrite) / 1000000,
+          8,
+        )
+        expect(estimate?.cachedInputCost).toBeCloseTo(0.1 * rates.cachedInput, 8)
+        expect(estimate?.completionCost).toBeCloseTo(0.007 * rates.output, 8)
+        expect(estimate?.reasoningCost).toBeCloseTo(0.003 * rates.output, 8)
+      }
     })
 
     it.each([

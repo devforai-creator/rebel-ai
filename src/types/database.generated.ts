@@ -1615,6 +1615,13 @@ export type Database = {
           payload: Json
         }[]
       }
+      count_projected_conversation_messages: {
+        Args: {
+          p_chat_id: string
+          p_exclude_assistant_turn_id?: string | null
+        }
+        Returns: number
+      }
       create_secret:
         | { Args: { secret_name: string; secret_value: string }; Returns: string }
         | {
@@ -1651,6 +1658,33 @@ export type Database = {
         }[]
       }
       get_decrypted_secret: { Args: { requester?: string; secret_name: string }; Returns: string }
+      get_projected_conversation_range: {
+        Args: {
+          p_chat_id: string
+          p_end_ordinal: number
+          p_start_ordinal: number
+        }
+        Returns: {
+          chat_id: string
+          completion_tokens: number
+          content: string
+          content_en: string
+          created_at: string
+          debug_info: Json
+          error_code: string
+          id: string
+          latency_ms: number
+          message_status: string
+          model_used: string
+          prompt_tokens: number
+          role: string
+          sequence: number
+          supersedes_message_id: string
+          turn_id: string
+          user_id: string
+          variant_index: number
+        }[]
+      }
       list_character_chats: {
         Args: {
           p_character_id: string

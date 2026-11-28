@@ -266,11 +266,7 @@ function createConversationCountSupabase() {
 }
 
 function createCounterQueryShapeSupabase() {
-  const chatTurnCalls: Array<{
-    columns?: string
-    options?: { count?: string; head?: boolean }
-    filters: Array<{ method: string; field: string; value: unknown; operator?: string }>
-  }> = []
+  const rpcCalls: Array<{ name: string; params: unknown }> = []
   const messageCalls: Array<{
     columns?: string
     options?: { count?: string; head?: boolean }
@@ -278,7 +274,17 @@ function createCounterQueryShapeSupabase() {
   }> = []
 
   const supabase = {
+    async rpc(name: string, params?: unknown) {
+      rpcCalls.push({ name, params })
+      if (name !== 'count_projected_conversation_messages') {
+        throw new Error(`Unexpected rpc: ${name}`)
+      }
+      return { data: 3, error: null }
+    },
     from(table: string) {
+      if (table !== 'messages') {
+        throw new Error(`Unexpected table: ${table}`)
+      }
       const call = {
         columns: undefined as string | undefined,
         options: undefined as { count?: string; head?: boolean } | undefined,
@@ -304,15 +310,8 @@ function createCounterQueryShapeSupabase() {
           return this
         },
         then(onfulfilled?: (value: { data: unknown[]; error: null; count?: number }) => unknown) {
-          const isUserCount = call.filters.some(
-            (filter) => filter.field === 'user_message_id' && filter.method === 'not',
-          )
-          const isAssistantCount = call.filters.some(
-            (filter) => filter.field === 'active_assistant_message_id' && filter.method === 'not',
-          )
-          const count = table === 'chat_turns' ? (isUserCount ? 2 : isAssistantCount ? 1 : 0) : 1
-          const result = { data: [], error: null, count }
-          ;(table === 'chat_turns' ? chatTurnCalls : messageCalls).push(call)
+          const result = { data: [], error: null, count: 1 }
+          messageCalls.push(call)
           return Promise.resolve(onfulfilled ? onfulfilled(result) : result)
         },
       }
@@ -323,7 +322,7 @@ function createCounterQueryShapeSupabase() {
 
   return {
     supabase: supabase as unknown as SupabaseClientType,
-    chatTurnCalls,
+    rpcCalls,
     messageCalls,
   }
 }
@@ -614,303 +613,152 @@ function createChunkedTranscriptQueryShapeSupabase(turnCount = 120) {
 }
 
 function createBoundedConversationRangeQueryShapeSupabase() {
-  const turns = [
-    {
-      id: 'turn-1',
-      chat_id: chatId,
-      turn_index: 1,
-      user_message_id: 'user-1',
-      active_assistant_message_id: 'assistant-1',
+  const baseSupabase = createSupabaseMock({
+    tables: {
+      chat_turns: {
+        rows: [
+          {
+            id: 'turn-1',
+            chat_id: chatId,
+            turn_index: 1,
+            user_message_id: 'user-1',
+            active_assistant_message_id: 'assistant-1',
+          },
+          {
+            id: 'turn-2',
+            chat_id: chatId,
+            turn_index: 2,
+            user_message_id: 'user-2',
+            active_assistant_message_id: null,
+          },
+          {
+            id: 'turn-3',
+            chat_id: chatId,
+            turn_index: 3,
+            user_message_id: 'user-3',
+            active_assistant_message_id: 'assistant-3',
+          },
+          {
+            id: 'turn-4',
+            chat_id: chatId,
+            turn_index: 4,
+            user_message_id: null,
+            active_assistant_message_id: 'assistant-4',
+          },
+          {
+            id: 'turn-5',
+            chat_id: chatId,
+            turn_index: 5,
+            user_message_id: 'user-5',
+            active_assistant_message_id: 'assistant-5',
+          },
+        ],
+      },
+      messages: {
+        rows: [
+          {
+            id: 'user-1',
+            role: 'user',
+            content: 'User 1',
+            chat_id: chatId,
+            sequence: 1,
+            turn_id: 'turn-1',
+            message_status: MESSAGE_STATUS_COMPLETED,
+          },
+          {
+            id: 'assistant-1',
+            role: 'assistant',
+            content: 'Assistant 1',
+            chat_id: chatId,
+            sequence: 2,
+            turn_id: 'turn-1',
+            variant_index: 1,
+            supersedes_message_id: null,
+            message_status: MESSAGE_STATUS_COMPLETED,
+          },
+          {
+            id: 'user-2',
+            role: 'user',
+            content: 'User 2',
+            chat_id: chatId,
+            sequence: 3,
+            turn_id: 'turn-2',
+            message_status: MESSAGE_STATUS_COMPLETED,
+          },
+          {
+            id: 'user-3',
+            role: 'user',
+            content: 'User 3',
+            chat_id: chatId,
+            sequence: 4,
+            turn_id: 'turn-3',
+            message_status: MESSAGE_STATUS_COMPLETED,
+          },
+          {
+            id: 'assistant-3',
+            role: 'assistant',
+            content: 'Assistant 3',
+            chat_id: chatId,
+            sequence: 5,
+            turn_id: 'turn-3',
+            variant_index: 1,
+            supersedes_message_id: null,
+            message_status: MESSAGE_STATUS_COMPLETED,
+          },
+          {
+            id: 'assistant-4',
+            role: 'assistant',
+            content: 'Assistant 4',
+            chat_id: chatId,
+            sequence: 6,
+            turn_id: 'turn-4',
+            variant_index: 1,
+            supersedes_message_id: null,
+            message_status: MESSAGE_STATUS_COMPLETED,
+          },
+          {
+            id: 'user-5',
+            role: 'user',
+            content: 'User 5',
+            chat_id: chatId,
+            sequence: 7,
+            turn_id: 'turn-5',
+            message_status: MESSAGE_STATUS_COMPLETED,
+          },
+          {
+            id: 'assistant-5',
+            role: 'assistant',
+            content: 'Assistant 5',
+            chat_id: chatId,
+            sequence: 8,
+            turn_id: 'turn-5',
+            variant_index: 1,
+            supersedes_message_id: null,
+            message_status: MESSAGE_STATUS_COMPLETED,
+          },
+        ],
+      },
     },
-    {
-      id: 'turn-2',
-      chat_id: chatId,
-      turn_index: 2,
-      user_message_id: 'user-2',
-      active_assistant_message_id: null,
-    },
-    {
-      id: 'turn-3',
-      chat_id: chatId,
-      turn_index: 3,
-      user_message_id: 'user-3',
-      active_assistant_message_id: 'assistant-3',
-    },
-    {
-      id: 'turn-4',
-      chat_id: chatId,
-      turn_index: 4,
-      user_message_id: null,
-      active_assistant_message_id: 'assistant-4',
-    },
-    {
-      id: 'turn-5',
-      chat_id: chatId,
-      turn_index: 5,
-      user_message_id: 'user-5',
-      active_assistant_message_id: 'assistant-5',
-    },
-  ]
+  })
 
-  const messages = [
-    {
-      id: 'user-1',
-      role: 'user',
-      content: 'User 1',
-      chat_id: chatId,
-      sequence: 1,
-      turn_id: 'turn-1',
-      message_status: MESSAGE_STATUS_COMPLETED,
-    },
-    {
-      id: 'assistant-1',
-      role: 'assistant',
-      content: 'Assistant 1',
-      chat_id: chatId,
-      sequence: 2,
-      turn_id: 'turn-1',
-      variant_index: 1,
-      supersedes_message_id: null,
-      message_status: MESSAGE_STATUS_COMPLETED,
-    },
-    {
-      id: 'user-2',
-      role: 'user',
-      content: 'User 2',
-      chat_id: chatId,
-      sequence: 3,
-      turn_id: 'turn-2',
-      message_status: MESSAGE_STATUS_COMPLETED,
-    },
-    {
-      id: 'user-3',
-      role: 'user',
-      content: 'User 3',
-      chat_id: chatId,
-      sequence: 4,
-      turn_id: 'turn-3',
-      message_status: MESSAGE_STATUS_COMPLETED,
-    },
-    {
-      id: 'assistant-3',
-      role: 'assistant',
-      content: 'Assistant 3',
-      chat_id: chatId,
-      sequence: 5,
-      turn_id: 'turn-3',
-      variant_index: 1,
-      supersedes_message_id: null,
-      message_status: MESSAGE_STATUS_COMPLETED,
-    },
-    {
-      id: 'assistant-4',
-      role: 'assistant',
-      content: 'Assistant 4',
-      chat_id: chatId,
-      sequence: 6,
-      turn_id: 'turn-4',
-      variant_index: 1,
-      supersedes_message_id: null,
-      message_status: MESSAGE_STATUS_COMPLETED,
-    },
-    {
-      id: 'user-5',
-      role: 'user',
-      content: 'User 5',
-      chat_id: chatId,
-      sequence: 7,
-      turn_id: 'turn-5',
-      message_status: MESSAGE_STATUS_COMPLETED,
-    },
-    {
-      id: 'assistant-5',
-      role: 'assistant',
-      content: 'Assistant 5',
-      chat_id: chatId,
-      sequence: 8,
-      turn_id: 'turn-5',
-      variant_index: 1,
-      supersedes_message_id: null,
-      message_status: MESSAGE_STATUS_COMPLETED,
-    },
-  ]
-
-  const chatTurnCalls: Array<{
-    columns?: string
-    options?: { count?: string; head?: boolean }
-    filters: Array<{ method: string; field: string; value: unknown; operator?: string }>
-    order?: { field: string; ascending: boolean }
-    limit?: number
-  }> = []
-  const messageCalls: Array<{ ids: unknown[] }> = []
-
-  const projectRow = (row: Record<string, unknown>, columns?: string) => {
-    if (!columns) {
-      return row
-    }
-
-    return columns.split(',').reduce<Record<string, unknown>>((acc, column) => {
-      const key = column.trim()
-      acc[key] = row[key]
-      return acc
-    }, {})
-  }
+  const tableCalls: string[] = []
+  const rpcCalls: Array<{ name: string; params: unknown }> = []
 
   const supabase = {
     from(table: string) {
-      if (table === 'chat_turns') {
-        const call = {
-          columns: undefined as string | undefined,
-          options: undefined as { count?: string; head?: boolean } | undefined,
-          filters: [] as Array<{
-            method: string
-            field: string
-            value: unknown
-            operator?: string
-          }>,
-          order: undefined as { field: string; ascending: boolean } | undefined,
-          limit: undefined as number | undefined,
-        }
-
-        const applyFilters = () =>
-          turns.filter((row) =>
-            call.filters.every((filter) => {
-              const value = row[filter.field as keyof (typeof turns)[number]]
-
-              if (filter.method === 'eq') {
-                return value === filter.value
-              }
-
-              if (filter.method === 'gte') {
-                return Number(value) >= Number(filter.value)
-              }
-
-              if (filter.method === 'lte') {
-                return Number(value) <= Number(filter.value)
-              }
-
-              if (filter.method === 'not' && filter.operator === 'is') {
-                return value !== filter.value
-              }
-
-              return true
-            }),
-          )
-
-        const applyOrderingAndLimit = (rows: typeof turns) => {
-          let orderedRows = rows.slice()
-
-          if (call.order) {
-            const { field, ascending } = call.order
-            orderedRows.sort((left, right) =>
-              ascending
-                ? Number(left[field as keyof typeof left]) -
-                  Number(right[field as keyof typeof right])
-                : Number(right[field as keyof typeof right]) -
-                  Number(left[field as keyof typeof left]),
-            )
-          }
-
-          if (typeof call.limit === 'number') {
-            orderedRows = orderedRows.slice(0, call.limit)
-          }
-
-          return orderedRows
-        }
-
-        const builder = {
-          select(columns?: string, options?: { count?: string; head?: boolean }) {
-            call.columns = columns
-            call.options = options
-            return builder
-          },
-          eq(field: string, value: unknown) {
-            call.filters.push({ method: 'eq', field, value })
-            return builder
-          },
-          not(field: string, operator: string, value: unknown) {
-            call.filters.push({ method: 'not', field, operator, value })
-            return builder
-          },
-          gte(field: string, value: unknown) {
-            call.filters.push({ method: 'gte', field, value })
-            return builder
-          },
-          lte(field: string, value: unknown) {
-            call.filters.push({ method: 'lte', field, value })
-            return builder
-          },
-          order(field: string, options?: { ascending?: boolean }) {
-            call.order = { field, ascending: options?.ascending ?? true }
-            return builder
-          },
-          limit(count: number) {
-            call.limit = count
-            return builder
-          },
-          maybeSingle() {
-            chatTurnCalls.push(call)
-            const row = applyOrderingAndLimit(applyFilters())[0] ?? null
-
-            return Promise.resolve({
-              data: row ? projectRow(row, call.columns) : null,
-              error: row ? null : { code: 'PGRST116', message: 'No rows found' },
-            })
-          },
-          then(
-            onfulfilled?: (value: {
-              data: Array<Record<string, unknown>>
-              error: null
-              count?: number
-            }) => unknown,
-          ) {
-            chatTurnCalls.push(call)
-            const rows = applyOrderingAndLimit(applyFilters())
-            const result = call.options?.head
-              ? { data: [], error: null, count: rows.length }
-              : {
-                  data: rows.map((row) => projectRow(row, call.columns)),
-                  error: null,
-                }
-
-            return Promise.resolve(onfulfilled ? onfulfilled(result) : result)
-          },
-        }
-
-        return builder
-      }
-
-      const messageCall = { ids: [] as unknown[] }
-
-      const builder = {
-        select() {
-          return builder
-        },
-        in(_field: string, ids: unknown[]) {
-          messageCall.ids = ids
-          return builder
-        },
-        then(
-          onfulfilled?: (value: { data: Array<Record<string, unknown>>; error: null }) => unknown,
-        ) {
-          messageCalls.push(messageCall)
-          const idSet = new Set(messageCall.ids)
-          const result = {
-            data: messages.filter((message) => idSet.has(message.id)),
-            error: null,
-          }
-          return Promise.resolve(onfulfilled ? onfulfilled(result) : result)
-        },
-      }
-
-      return builder
+      tableCalls.push(table)
+      return baseSupabase.from(table)
+    },
+    async rpc(name: string, params?: unknown) {
+      rpcCalls.push({ name, params })
+      return baseSupabase.rpc(name, params)
     },
   }
 
   return {
     supabase: supabase as unknown as SupabaseClientType,
-    chatTurnCalls,
-    messageCalls,
+    tableCalls,
+    rpcCalls,
   }
 }
 
@@ -1350,9 +1198,8 @@ describe('projected conversation helpers', () => {
     expect(result.map((message) => message.id)).toEqual(['user-1', 'assistant-1b'])
   })
 
-  it('loads projected conversation ranges from a bounded turn window', async () => {
-    const { supabase, chatTurnCalls, messageCalls } =
-      createBoundedConversationRangeQueryShapeSupabase()
+  it('loads projected conversation ranges through a single RPC without scanning tables', async () => {
+    const { supabase, tableCalls, rpcCalls } = createBoundedConversationRangeQueryShapeSupabase()
 
     const result = await loadProjectedConversationRange({
       supabase,
@@ -1362,31 +1209,293 @@ describe('projected conversation helpers', () => {
     })
 
     expect(result.map((message) => message.id)).toEqual(['user-3', 'assistant-3', 'assistant-4'])
-
-    const latestTurnCall = chatTurnCalls.find((call) => call.columns === 'turn_index')
-    expect(latestTurnCall).toMatchObject({
-      filters: [{ method: 'eq', field: 'chat_id', value: chatId }],
-      order: { field: 'turn_index', ascending: false },
-      limit: 1,
-    })
-
-    const rangeLoadCall = chatTurnCalls.find(
-      (call) => call.columns === 'id, turn_index, user_message_id, active_assistant_message_id',
-    )
-    expect(rangeLoadCall).toMatchObject({
-      filters: expect.arrayContaining([
-        { method: 'eq', field: 'chat_id', value: chatId },
-        { method: 'gte', field: 'turn_index', value: 3 },
-        { method: 'lte', field: 'turn_index', value: 4 },
-      ]),
-      order: { field: 'turn_index', ascending: true },
-    })
-
-    expect(messageCalls).toEqual([
+    expect(tableCalls).toEqual([])
+    expect(rpcCalls).toEqual([
       {
-        ids: ['user-3', 'assistant-3', 'assistant-4'],
+        name: 'get_projected_conversation_range',
+        params: {
+          p_chat_id: chatId,
+          p_start_ordinal: 4,
+          p_end_ordinal: 6,
+        },
       },
     ])
+  })
+
+  it('paginates projected conversation range RPC calls beyond the 1,000-row Data API cap', async () => {
+    const rpcCalls: Array<{ p_start_ordinal: number; p_end_ordinal: number }> = []
+    const totalMessages = 1205
+    const supabase = {
+      from: () => {
+        throw new Error('Unexpected table scan')
+      },
+      rpc: async (
+        name: string,
+        params: { p_chat_id: string; p_start_ordinal: number; p_end_ordinal: number },
+      ) => {
+        expect(name).toBe('get_projected_conversation_range')
+        rpcCalls.push({
+          p_start_ordinal: params.p_start_ordinal,
+          p_end_ordinal: params.p_end_ordinal,
+        })
+        const count = Math.max(
+          0,
+          Math.min(params.p_end_ordinal, totalMessages) - params.p_start_ordinal + 1,
+        )
+        return {
+          data: Array.from({ length: count }, (_, idx) => ({
+            id: `msg-${params.p_start_ordinal + idx}`,
+            role: (params.p_start_ordinal + idx) % 2 === 1 ? 'user' : 'assistant',
+            content: `content-${params.p_start_ordinal + idx}`,
+            chat_id: chatId,
+            sequence: params.p_start_ordinal + idx,
+          })),
+          error: null,
+        }
+      },
+    }
+
+    const result = await loadProjectedConversationRange({
+      supabase: supabase as unknown as SupabaseClientType,
+      chatId,
+      startOrdinal: 1,
+      endOrdinal: 1500,
+    })
+
+    expect(result).toHaveLength(totalMessages)
+    expect(result[0]?.id).toBe('msg-1')
+    expect(result[result.length - 1]?.id).toBe('msg-1205')
+    expect(rpcCalls).toEqual([
+      { p_start_ordinal: 1, p_end_ordinal: 1000 },
+      { p_start_ordinal: 1001, p_end_ordinal: 1500 },
+    ])
+  })
+
+  it('matches loadProjectedConversationMessages().slice() across earlier dangling pointers, uneven turns, system rows, inactive variants, and an in-flight tail two-phase write', async () => {
+    const mock = createSupabaseMock({
+      tables: {
+        chat_turns: {
+          rows: [
+            {
+              id: 'turn-1',
+              chat_id: chatId,
+              turn_index: 1,
+              user_message_id: 'u1',
+              active_assistant_message_id: 'a1-active',
+            },
+            // Earlier dangling pointer (missing user row before requested range) + real assistant
+            {
+              id: 'turn-2',
+              chat_id: chatId,
+              turn_index: 2,
+              user_message_id: 'u2-dangling-missing-before-range',
+              active_assistant_message_id: 'a2',
+            },
+            {
+              id: 'turn-3',
+              chat_id: chatId,
+              turn_index: 3,
+              user_message_id: 'u3',
+              active_assistant_message_id: null,
+            },
+            {
+              id: 'turn-4',
+              chat_id: chatId,
+              turn_index: 4,
+              user_message_id: null,
+              active_assistant_message_id: 'a4',
+            },
+            {
+              id: 'turn-5',
+              chat_id: chatId,
+              turn_index: 5,
+              user_message_id: 'u5',
+              active_assistant_message_id: 'a5',
+            },
+            {
+              id: 'turn-6',
+              chat_id: chatId,
+              turn_index: 6,
+              user_message_id: 'u6',
+              active_assistant_message_id: 'a6',
+            },
+            {
+              id: 'turn-7',
+              chat_id: chatId,
+              turn_index: 7,
+              user_message_id: 'u7',
+              active_assistant_message_id: 'a7',
+            },
+            {
+              id: 'turn-8',
+              chat_id: chatId,
+              turn_index: 8,
+              user_message_id: 'u8',
+              active_assistant_message_id: 'a8',
+            },
+            // Simulated two-phase tail turn pointing at a not-yet-inserted message row
+            {
+              id: 'turn-9',
+              chat_id: chatId,
+              turn_index: 9,
+              user_message_id: 'u9-pending-two-phase',
+              active_assistant_message_id: null,
+            },
+          ],
+          primaryKeys: ['id'],
+        },
+        messages: {
+          rows: [
+            {
+              id: 'sys-1',
+              chat_id: chatId,
+              role: 'system',
+              content: 'sys',
+              sequence: 1,
+              message_status: 'completed',
+            },
+            {
+              id: 'u1',
+              chat_id: chatId,
+              role: 'user',
+              content: 'u1',
+              sequence: 2,
+              message_status: 'completed',
+            },
+            {
+              id: 'a1-superseded',
+              chat_id: chatId,
+              role: 'assistant',
+              content: 'old',
+              sequence: 3,
+              message_status: 'superseded',
+            },
+            {
+              id: 'a1-active',
+              chat_id: chatId,
+              role: 'assistant',
+              content: 'a1',
+              sequence: 5,
+              message_status: 'completed',
+            },
+            {
+              id: 'a2',
+              chat_id: chatId,
+              role: 'assistant',
+              content: 'a2',
+              sequence: 8,
+              message_status: 'completed',
+            },
+            {
+              id: 'u3',
+              chat_id: chatId,
+              role: 'user',
+              content: 'u3',
+              sequence: 10,
+              message_status: 'completed',
+            },
+            {
+              id: 'a4',
+              chat_id: chatId,
+              role: 'assistant',
+              content: 'a4',
+              sequence: 15,
+              message_status: 'completed',
+            },
+            {
+              id: 'u5',
+              chat_id: chatId,
+              role: 'user',
+              content: 'u5',
+              sequence: 20,
+              message_status: 'completed',
+            },
+            {
+              id: 'a5',
+              chat_id: chatId,
+              role: 'assistant',
+              content: 'a5',
+              sequence: 25,
+              message_status: 'completed',
+            },
+            {
+              id: 'u6',
+              chat_id: chatId,
+              role: 'user',
+              content: 'u6',
+              sequence: 30,
+              message_status: 'completed',
+            },
+            {
+              id: 'a6',
+              chat_id: chatId,
+              role: 'assistant',
+              content: 'a6',
+              sequence: 35,
+              message_status: 'completed',
+            },
+            {
+              id: 'u7',
+              chat_id: chatId,
+              role: 'user',
+              content: 'u7',
+              sequence: 40,
+              message_status: 'completed',
+            },
+            {
+              id: 'a7',
+              chat_id: chatId,
+              role: 'assistant',
+              content: 'a7',
+              sequence: 45,
+              message_status: 'completed',
+            },
+            {
+              id: 'u8',
+              chat_id: chatId,
+              role: 'user',
+              content: 'u8',
+              sequence: 50,
+              message_status: 'completed',
+            },
+            {
+              id: 'a8',
+              chat_id: chatId,
+              role: 'assistant',
+              content: 'a8',
+              sequence: 55,
+              message_status: 'completed',
+            },
+          ],
+          primaryKeys: ['id'],
+        },
+      },
+    })
+
+    const supabase = mock as unknown as SupabaseClientType
+    const fullTranscript = await loadProjectedConversationMessages({ supabase, chatId })
+
+    for (const [startOrdinal, endOrdinal] of [
+      [1, 10],
+      [1, 4],
+      [3, 8],
+      [5, 13],
+    ] as const) {
+      const ranged = await loadProjectedConversationRange({
+        supabase,
+        chatId,
+        startOrdinal,
+        endOrdinal,
+      })
+
+      expect(
+        ranged.map((message) => ({ id: message.id, role: message.role, content: message.content })),
+      ).toEqual(
+        fullTranscript
+          .slice(startOrdinal - 1, endOrdinal)
+          .map((message) => ({ id: message.id, role: message.role, content: message.content })),
+      )
+    }
   })
 
   it('loads the latest projected conversation tail without scanning the full transcript', async () => {
@@ -1426,8 +1535,8 @@ describe('projected conversation helpers', () => {
     expect(projectedCount).toBe(4)
   })
 
-  it('uses exact count queries instead of loading all chat turn rows for counters', async () => {
-    const { supabase, chatTurnCalls, messageCalls } = createCounterQueryShapeSupabase()
+  it('uses the conversation count RPC instead of loading chat turn rows for counters', async () => {
+    const { supabase, rpcCalls, messageCalls } = createCounterQueryShapeSupabase()
 
     const [conversationCount, projectedCount] = await Promise.all([
       countProjectedConversationMessages({ supabase, chatId }),
@@ -1436,39 +1545,15 @@ describe('projected conversation helpers', () => {
 
     expect(conversationCount).toBe(3)
     expect(projectedCount).toBe(4)
-    expect(chatTurnCalls).toEqual([
-      expect.objectContaining({
-        columns: 'id',
-        options: { count: 'exact', head: true },
-        filters: expect.arrayContaining([
-          { method: 'eq', field: 'chat_id', value: chatId },
-          { method: 'not', field: 'user_message_id', operator: 'is', value: null },
-        ]),
-      }),
-      expect.objectContaining({
-        columns: 'id',
-        options: { count: 'exact', head: true },
-        filters: expect.arrayContaining([
-          { method: 'eq', field: 'chat_id', value: chatId },
-          { method: 'not', field: 'active_assistant_message_id', operator: 'is', value: null },
-        ]),
-      }),
-      expect.objectContaining({
-        columns: 'id',
-        options: { count: 'exact', head: true },
-        filters: expect.arrayContaining([
-          { method: 'eq', field: 'chat_id', value: chatId },
-          { method: 'not', field: 'user_message_id', operator: 'is', value: null },
-        ]),
-      }),
-      expect.objectContaining({
-        columns: 'id',
-        options: { count: 'exact', head: true },
-        filters: expect.arrayContaining([
-          { method: 'eq', field: 'chat_id', value: chatId },
-          { method: 'not', field: 'active_assistant_message_id', operator: 'is', value: null },
-        ]),
-      }),
+    expect(rpcCalls).toEqual([
+      {
+        name: 'count_projected_conversation_messages',
+        params: { p_chat_id: chatId },
+      },
+      {
+        name: 'count_projected_conversation_messages',
+        params: { p_chat_id: chatId },
+      },
     ])
     expect(messageCalls).toEqual([
       expect.objectContaining({
@@ -1482,6 +1567,46 @@ describe('projected conversation helpers', () => {
         ]),
       }),
     ])
+  })
+
+  it('excludes dangling turn pointers when counting projected conversation messages', async () => {
+    const supabase = createSupabaseMock({
+      tables: {
+        chat_turns: {
+          rows: [
+            {
+              id: 'turn-1',
+              chat_id: chatId,
+              turn_index: 1,
+              user_message_id: 'u1',
+              active_assistant_message_id: 'a1',
+            },
+            {
+              id: 'turn-2',
+              chat_id: chatId,
+              turn_index: 2,
+              user_message_id: 'u2-dangling',
+              active_assistant_message_id: null,
+            },
+          ],
+        },
+        messages: {
+          rows: [
+            { id: 'u1', chat_id: chatId, role: 'user', content: 'u1', sequence: 1 },
+            { id: 'a1', chat_id: chatId, role: 'assistant', content: 'a1', sequence: 2 },
+          ],
+        },
+      },
+    }) as unknown as SupabaseClientType
+
+    expect(await countProjectedConversationMessages({ supabase, chatId })).toBe(2)
+    expect(
+      await countProjectedConversationMessages({
+        supabase,
+        chatId,
+        excludeAssistantForTurnId: 'turn-1',
+      }),
+    ).toBe(1)
   })
 
   it('returns null when the latest turn has no active assistant message', async () => {

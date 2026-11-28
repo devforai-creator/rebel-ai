@@ -82,13 +82,10 @@ describe('db-helpers', () => {
       const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
 
       const supabase = {
-        from: () => ({
-          select: () => ({
-            eq: () => ({
-              not: () => Promise.resolve({ data: null, error: { message: 'Database error' } }),
-            }),
-          }),
-        }),
+        from: () => {
+          throw new Error('Unexpected table scan')
+        },
+        rpc: async () => ({ data: null, error: { message: 'Database error' } }),
       }
 
       const result = await getMessageCount(supabase as unknown as ServerSupabaseClient, 'chat-1')
@@ -152,14 +149,10 @@ describe('db-helpers', () => {
       const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
 
       const supabase = {
-        from: () => ({
-          select: () => ({
-            eq: () => ({
-              not: () =>
-                Promise.resolve({ data: null, error: { message: 'Something went wrong' } }),
-            }),
-          }),
-        }),
+        from: () => {
+          throw new Error('Unexpected table scan')
+        },
+        rpc: async () => ({ data: null, error: { message: 'Something went wrong' } }),
       }
 
       const result = await getLatestMessageSequence(

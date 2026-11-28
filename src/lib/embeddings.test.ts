@@ -356,5 +356,83 @@ describe('generateFactEmbedding', () => {
         (supabase.from as ReturnType<typeof vi.fn>).mock.calls.map(([table]) => table),
       ).toEqual(['api_keys'])
     })
+
+    it('returns null when embeddings are unconfigured even with throwOnError enabled', async () => {
+      const supabase = createMockSupabase({
+        profileResult: {
+          data: {
+            enable_episodic_rag: false,
+            voyage_embedding_api_key_id: null,
+          },
+          error: null,
+        },
+      })
+
+      const result = await generateFactEmbedding('test text', 'user-123', supabase, {
+        throwOnError: true,
+      })
+
+      expect(result).toBeNull()
+    })
+
+    it('throws when Voyage API fails and throwOnError is enabled', async () => {
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const supabase = createMockSupabase()
+      const adminClient = createMockAdminClient()
+      mockCreateAdminClient.mockReturnValue(adminClient)
+      mockEmbed.mockRejectedValue(new Error('Voyage API outage'))
+
+      await expect(
+        generateFactEmbedding('test text', 'user-123', supabase, {
+          throwOnError: true,
+        }),
+      ).rejects.toThrow('Voyage API outage')
+
+      consoleErrorSpy.mockRestore()
+    })
+
+    it('throws when Voyage API returns an empty embedding payload and throwOnError is enabled', async () => {
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const supabase = createMockSupabase()
+      const adminClient = createMockAdminClient()
+      mockCreateAdminClient.mockReturnValue(adminClient)
+      setupVoyageEmbed({ data: [] })
+
+      await expect(
+        generateFactEmbedding('test text', 'user-123', supabase, {
+          throwOnError: true,
+        }),
+      ).rejects.toThrow('Voyage embedding response did not include an embedding vector')
+
+      consoleErrorSpy.mockRestore()
+    })
+
+    it('throws when Vault decryption fails and throwOnError is enabled without caching the error', async () => {
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const supabase = createMockSupabase()
+      const failingAdminClient = createMockAdminClient({
+        data: null,
+        error: { message: 'vault unavailable' },
+      })
+      mockCreateAdminClient.mockReturnValueOnce(failingAdminClient)
+
+      await expect(
+        generateFactEmbedding('test text', 'user-123', supabase, {
+          throwOnError: true,
+        }),
+      ).rejects.toThrow('Failed to retrieve Voyage API key: vault unavailable')
+
+      // Subsequent retry succeeds once Vault recovers
+      const healthyAdminClient = createMockAdminClient()
+      mockCreateAdminClient.mockReturnValueOnce(healthyAdminClient)
+      setupVoyageEmbed()
+
+      const recovered = await generateFactEmbedding('test text', 'user-123', supabase, {
+        throwOnError: true,
+      })
+      expect(recovered).toEqual([0.1, 0.2, 0.3, 0.4, 0.5])
+
+      consoleErrorSpy.mockRestore()
+    })
   })
 })

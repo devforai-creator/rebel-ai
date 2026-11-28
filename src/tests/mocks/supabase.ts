@@ -600,6 +600,70 @@ export function createSupabaseMock(config: SupabaseConfig = {}): SupabaseMock {
     async rpc(name: string, params?: unknown) {
       const resolver = config.rpc?.[name]
       if (!resolver) {
+        if (
+          (name === 'get_projected_conversation_range' ||
+            name === 'count_projected_conversation_messages') &&
+          Array.isArray(state.chatTurns) &&
+          Array.isArray(state.messages)
+        ) {
+          const args = (params ?? {}) as {
+            p_chat_id?: string
+            p_start_ordinal?: number
+            p_end_ordinal?: number
+            p_exclude_assistant_turn_id?: string | null
+          }
+          const chatId = args.p_chat_id
+          if (!chatId) {
+            return { data: name === 'count_projected_conversation_messages' ? 0 : [], error: null }
+          }
+
+          const messageRows = state.messages as Array<Record<string, unknown>>
+          const messageById = new Map(
+            messageRows
+              .filter((row) => row.chat_id === chatId && typeof row.id === 'string')
+              .map((row) => [row.id as string, row] as const),
+          )
+          const chatTurns = (state.chatTurns as Array<Record<string, unknown>>)
+            .filter((row) => row.chat_id === chatId)
+            .sort((a, b) => Number(a.turn_index) - Number(b.turn_index))
+
+          const projected: Array<Record<string, unknown>> = []
+          for (const turn of chatTurns) {
+            if (typeof turn.user_message_id === 'string') {
+              const userMessage = messageById.get(turn.user_message_id)
+              if (userMessage?.role === 'user') {
+                projected.push({ ...userMessage })
+              }
+            }
+            const excludeAssistant =
+              name === 'count_projected_conversation_messages' &&
+              typeof args.p_exclude_assistant_turn_id === 'string' &&
+              turn.id === args.p_exclude_assistant_turn_id
+            if (!excludeAssistant && typeof turn.active_assistant_message_id === 'string') {
+              const assistantMessage = messageById.get(turn.active_assistant_message_id)
+              if (assistantMessage?.role === 'assistant') {
+                projected.push({ ...assistantMessage })
+              }
+            }
+          }
+
+          if (name === 'count_projected_conversation_messages') {
+            return { data: projected.length, error: null }
+          }
+
+          const startOrdinal = Math.max(1, Math.trunc(args.p_start_ordinal ?? 1))
+          const endOrdinal = Math.trunc(args.p_end_ordinal ?? 0)
+          if (endOrdinal < startOrdinal) {
+            return { data: [], error: null }
+          }
+
+          const sliced = projected.slice(startOrdinal - 1, endOrdinal)
+          const maxRows = config.tables?.messages?.maxRows
+          return {
+            data: typeof maxRows === 'number' ? sliced.slice(0, maxRows) : sliced,
+            error: null,
+          }
+        }
         throw new Error(`Unexpected rpc: ${name}`)
       }
       const value = await resolver(params)

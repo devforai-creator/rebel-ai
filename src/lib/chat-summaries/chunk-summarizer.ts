@@ -2,7 +2,7 @@ import { APICallError, generateText } from 'ai'
 import { generateFactEmbedding } from '@/lib/embeddings'
 import { getProviderOptions } from '@/lib/llm/provider-options'
 import { resolvePromptCacheDecision } from '@/lib/llm/prompt-cache'
-import { loadProjectedConversationMessages } from '@/lib/chat/turns'
+import { loadProjectedConversationRange } from '@/lib/chat/turns'
 import type {
   MessageTranscriptRow,
   ProcessChunkOptions,
@@ -13,6 +13,7 @@ import type {
 } from './types'
 import {
   CHUNK_SIZE,
+  CHUNK_TRANSCRIPT_BATCH_CHUNKS,
   SUMMARY_LEVEL_CHUNK,
   CHUNK_TRANSCRIPT_WARNING_CHAR_THRESHOLD,
   DEFAULT_LLM_CONFIG,
@@ -170,32 +171,141 @@ export async function generateSummaryWithFallback({
   }
 }
 
+type ChunkSeqRange = {
+  start: number
+  end: number
+}
+
+type ContiguousChunkBatch = {
+  start: number
+  end: number
+  ranges: ChunkSeqRange[]
+}
+
+type LoadedTranscriptWindow = {
+  transcriptMessages: MessageTranscriptRow[]
+  transcriptStartSeq: number
+}
+
+export function groupContiguousChunkBatches(
+  ranges: ChunkSeqRange[],
+  maxBatchChunks = CHUNK_TRANSCRIPT_BATCH_CHUNKS,
+): ContiguousChunkBatch[] {
+  if (ranges.length === 0) {
+    return []
+  }
+
+  const normalizedMaxBatchChunks = Math.max(1, Math.trunc(maxBatchChunks))
+  const sortedRanges = [...ranges].sort((a, b) => a.start - b.start || a.end - b.end)
+  const batches: ContiguousChunkBatch[] = []
+
+  for (const range of sortedRanges) {
+    const currentBatch = batches[batches.length - 1]
+    if (
+      currentBatch &&
+      range.start === currentBatch.end + 1 &&
+      currentBatch.ranges.length < normalizedMaxBatchChunks
+    ) {
+      currentBatch.end = range.end
+      currentBatch.ranges.push(range)
+      continue
+    }
+
+    batches.push({
+      start: range.start,
+      end: range.end,
+      ranges: [range],
+    })
+  }
+
+  return batches
+}
+
+async function loadProjectedTranscriptSlice({
+  supabase,
+  chatId,
+  startSeq,
+  endSeq,
+}: {
+  supabase: CreateChunkSummaryOptions['supabase']
+  chatId: string
+  startSeq: number
+  endSeq: number
+}): Promise<MessageTranscriptRow[]> {
+  return (
+    await loadProjectedConversationRange({
+      supabase,
+      chatId,
+      startOrdinal: startSeq,
+      endOrdinal: endSeq,
+    })
+  ).map((message) => ({
+    role: message.role,
+    content: message.content,
+  }))
+}
+
+async function loadTranscriptBatchWindow({
+  supabase,
+  chatId,
+  batch,
+}: {
+  supabase: CreateChunkSummaryOptions['supabase']
+  chatId: string
+  batch: ContiguousChunkBatch
+}): Promise<LoadedTranscriptWindow | null> {
+  const batchMessages = await loadProjectedTranscriptSlice({
+    supabase,
+    chatId,
+    startSeq: batch.start,
+    endSeq: batch.end,
+  })
+  const expectedBatchCount = batch.end - batch.start + 1
+
+  // If a multi-chunk batch returned fewer messages than expected (for example due to an
+  // incomplete turn pointer), avoid shifting subsequent chunk offsets and let each chunk
+  // load independently.
+  if (batch.ranges.length > 1 && batchMessages.length !== expectedBatchCount) {
+    return null
+  }
+
+  return {
+    transcriptMessages: batchMessages,
+    transcriptStartSeq: batch.start,
+  }
+}
+
 async function loadChunkTranscriptMessages({
   supabase,
   chatId,
   startSeq,
   endSeq,
   transcriptMessages,
+  transcriptStartSeq = 1,
 }: {
   supabase: CreateChunkSummaryOptions['supabase']
   chatId: string
   startSeq: number
   endSeq: number
   transcriptMessages?: MessageTranscriptRow[]
+  transcriptStartSeq?: number
 }): Promise<MessageTranscriptRow[]> {
-  const transcript =
-    transcriptMessages ??
-    (
-      await loadProjectedConversationMessages({
-        supabase,
-        chatId,
-      })
-    ).map((message) => ({
-      role: message.role,
-      content: message.content,
-    }))
+  if (transcriptMessages) {
+    const sliceStart = startSeq - transcriptStartSeq
+    const sliceEnd = endSeq - transcriptStartSeq + 1
+    if (sliceStart < 0 || sliceEnd < sliceStart) {
+      return []
+    }
 
-  return transcript.slice(startSeq - 1, endSeq)
+    return transcriptMessages.slice(sliceStart, sliceEnd)
+  }
+
+  return loadProjectedTranscriptSlice({
+    supabase,
+    chatId,
+    startSeq,
+    endSeq,
+  })
 }
 
 async function backfillMissingChunkFacts({
@@ -207,7 +317,6 @@ async function backfillMissingChunkFacts({
   modelName,
   factPrompt,
   latestCanonicalChunkEnd,
-  transcriptMessages,
 }: {
   supabase: ProcessChunkOptions['supabase']
   chatId: string
@@ -217,7 +326,6 @@ async function backfillMissingChunkFacts({
   modelName: ProcessChunkOptions['modelName']
   factPrompt: string
   latestCanonicalChunkEnd: number
-  transcriptMessages?: MessageTranscriptRow[]
 }): Promise<void> {
   if (latestCanonicalChunkEnd < CHUNK_SIZE) {
     return
@@ -262,31 +370,35 @@ async function backfillMissingChunkFacts({
     return
   }
 
-  const resolvedTranscriptMessages =
-    transcriptMessages ??
-    (
-      await loadProjectedConversationMessages({
-        supabase,
-        chatId,
-      })
-    ).map((message) => ({
-      role: message.role,
-      content: message.content,
-    }))
+  const batches = groupContiguousChunkBatches(
+    missingFactRanges.map((range) => ({
+      start: range.start_seq,
+      end: range.end_seq,
+    })),
+  )
 
-  for (const range of missingFactRanges) {
-    await createChunkFacts({
+  for (const batch of batches) {
+    const batchWindow = await loadTranscriptBatchWindow({
       supabase,
       chatId,
-      userId,
-      model,
-      provider,
-      modelName,
-      startSeq: range.start_seq,
-      endSeq: range.end_seq,
-      factPrompt,
-      transcriptMessages: resolvedTranscriptMessages,
+      batch,
     })
+
+    for (const range of batch.ranges) {
+      await createChunkFacts({
+        supabase,
+        chatId,
+        userId,
+        model,
+        provider,
+        modelName,
+        startSeq: range.start,
+        endSeq: range.end,
+        factPrompt,
+        transcriptMessages: batchWindow?.transcriptMessages,
+        transcriptStartSeq: batchWindow?.transcriptStartSeq,
+      })
+    }
   }
 }
 
@@ -305,6 +417,7 @@ export async function createChunkSummary({
   systemPrompt,
   expectedMessageCount = CHUNK_SIZE,
   transcriptMessages,
+  transcriptStartSeq,
 }: CreateChunkSummaryOptions): Promise<void> {
   let chunkMessages: MessageTranscriptRow[] = []
 
@@ -315,6 +428,7 @@ export async function createChunkSummary({
       startSeq,
       endSeq,
       transcriptMessages,
+      transcriptStartSeq,
     })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
@@ -371,6 +485,90 @@ export async function createChunkSummary({
   })
 }
 
+async function deleteExistingChunkFacts({
+  supabase,
+  chatId,
+  userId,
+  startSeq,
+  endSeq,
+}: {
+  supabase: CreateChunkFactsOptions['supabase']
+  chatId: string
+  userId: string
+  startSeq: number
+  endSeq: number
+}): Promise<void> {
+  const { error } = await supabase
+    .from('chat_facts')
+    .delete()
+    .eq('chat_id', chatId)
+    .eq('user_id', userId)
+    .eq('start_seq', startSeq)
+    .eq('end_seq', endSeq)
+
+  if (error) {
+    throw new Error(`Failed to delete existing facts: ${error.message}`)
+  }
+}
+
+async function persistChunkFactsRow({
+  supabase,
+  chatId,
+  userId,
+  startSeq,
+  endSeq,
+  facts,
+  embedding,
+  replaceExisting,
+}: {
+  supabase: CreateChunkFactsOptions['supabase']
+  chatId: string
+  userId: string
+  startSeq: number
+  endSeq: number
+  facts: string
+  embedding: number[] | null
+  replaceExisting: boolean
+}): Promise<void> {
+  if (replaceExisting) {
+    const factsTable = supabase.from('chat_facts')
+    if ('update' in factsTable && typeof factsTable.update === 'function') {
+      const { data: updatedRow, error: updateError } = await factsTable
+        .update({
+          facts,
+          embedding,
+        })
+        .eq('chat_id', chatId)
+        .eq('user_id', userId)
+        .eq('start_seq', startSeq)
+        .eq('end_seq', endSeq)
+        .select('start_seq')
+        .maybeSingle<{ start_seq: number }>()
+
+      if (updateError && updateError.code !== 'PGRST116') {
+        throw new Error(`Failed to update facts: ${updateError.message}`)
+      }
+
+      if (updatedRow) {
+        return
+      }
+    }
+  }
+
+  const { error: insertError } = await supabase.from('chat_facts').insert({
+    chat_id: chatId,
+    user_id: userId,
+    start_seq: startSeq,
+    end_seq: endSeq,
+    facts,
+    embedding,
+  })
+
+  if (insertError) {
+    throw new Error(`Failed to insert facts: ${insertError.message}`)
+  }
+}
+
 /**
  * Create facts (episodic memory) for a message range
  */
@@ -385,6 +583,9 @@ export async function createChunkFacts({
   endSeq,
   factPrompt,
   transcriptMessages,
+  transcriptStartSeq,
+  replaceExisting = false,
+  throwOnError = false,
 }: CreateChunkFactsOptions): Promise<void> {
   logFactsExtractionDebug('[Facts Extraction] Function called', {
     chatId,
@@ -407,6 +608,7 @@ export async function createChunkFacts({
       startSeq,
       endSeq,
       transcriptMessages,
+      transcriptStartSeq,
     })
   } catch (error) {
     console.error('[Facts Extraction] Failed to load messages', {
@@ -415,6 +617,10 @@ export async function createChunkFacts({
       endSeq,
       error: error instanceof Error ? error.message : String(error),
     })
+    if (throwOnError) {
+      const message = error instanceof Error ? error.message : String(error)
+      throw new Error(`Failed to load chunk messages for fact extraction: ${message}`)
+    }
     return
   }
 
@@ -427,12 +633,23 @@ export async function createChunkFacts({
     messagesIsArray: true,
   })
 
-  if (chunkMessages.length === 0) {
-    logFactsExtractionDebug('[Facts Extraction] No messages found in range - skipping', {
-      chatId,
-      startSeq,
-      endSeq,
-    })
+  const expectedMessageCount = endSeq - startSeq + 1
+  if (expectedMessageCount < 1 || chunkMessages.length !== expectedMessageCount) {
+    logFactsExtractionDebug(
+      '[Facts Extraction] Incomplete messages in range - skipping so backfill can retry',
+      {
+        chatId,
+        startSeq,
+        endSeq,
+        expectedMessageCount,
+        actualMessageCount: chunkMessages.length,
+      },
+    )
+    if (throwOnError) {
+      throw new Error(
+        `Expected ${expectedMessageCount} messages for fact extraction (${startSeq}-${endSeq}) but received ${chunkMessages.length}`,
+      )
+    }
     return
   }
 
@@ -502,20 +719,60 @@ export async function createChunkFacts({
     }
 
     const rawText = text.trim()
+    const isAbnormalFinish =
+      finishReason === 'content-filter' ||
+      finishReason === 'error' ||
+      (throwOnError && finishReason === 'length')
+    const isNormalFinish = finishReason === 'stop' || finishReason === undefined
+    const normalizedNoFactsText = rawText
+      .replace(/^["'`]+|["'`]+$/g, '')
+      .replace(/[.。!！]+$/g, '')
+      .trim()
+      .toLowerCase()
+    const isExplicitNoFacts =
+      normalizedNoFactsText === '기록할 사실 없음' ||
+      normalizedNoFactsText === 'no significant facts' ||
+      normalizedNoFactsText === 'no significant facts to record'
 
-    // Skip if no significant facts
-    if (
-      rawText.includes('기록할 사실 없음') ||
-      rawText.length < 10 ||
-      rawText.toLowerCase().includes('no significant facts')
-    ) {
+    if (isAbnormalFinish) {
+      if (throwOnError) {
+        throw new Error(`Fact extraction stopped abnormally (finishReason: ${finishReason})`)
+      }
+      logFactsExtractionDebug('[Facts Extraction] Skipped - abnormal model finish reason', {
+        chatId,
+        startSeq,
+        endSeq,
+        finishReason,
+      })
+      return
+    }
+
+    // Explicit no-facts response from a normally completed model call
+    if (isExplicitNoFacts && isNormalFinish) {
       logFactsExtractionDebug('[Facts Extraction] Skipped - no significant facts detected', {
         chatId,
         startSeq,
         endSeq,
-        reason: rawText.length < 10 ? 'too_short' : 'explicit_skip_message',
+        reason: 'explicit_skip_message',
         factsLength: rawText.length,
       })
+      if (replaceExisting) {
+        await deleteExistingChunkFacts({ supabase, chatId, userId, startSeq, endSeq })
+      }
+      return
+    }
+
+    if (rawText.length < 10) {
+      logFactsExtractionDebug('[Facts Extraction] Skipped - empty or too-short model response', {
+        chatId,
+        startSeq,
+        endSeq,
+        reason: 'too_short',
+        factsLength: rawText.length,
+      })
+      if (throwOnError) {
+        throw new Error('Fact extraction returned an empty or truncated response')
+      }
       return
     }
 
@@ -540,6 +797,9 @@ export async function createChunkFacts({
         endSeq,
         rawTextLength: rawText.length,
       })
+      if (throwOnError) {
+        throw new Error('Fact extraction output did not contain any bullet points')
+      }
       return
     }
 
@@ -552,7 +812,9 @@ export async function createChunkFacts({
       factsLength: facts.length,
     })
 
-    const embedding = await generateFactEmbedding(facts, userId, supabase)
+    const embedding = throwOnError
+      ? await generateFactEmbedding(facts, userId, supabase, { throwOnError: true })
+      : await generateFactEmbedding(facts, userId, supabase)
 
     logFactsExtractionDebug('[Facts Extraction] Storing facts to database', {
       chatId,
@@ -561,18 +823,16 @@ export async function createChunkFacts({
       hasEmbedding: !!embedding,
     })
 
-    const { error: insertError } = await supabase.from('chat_facts').insert({
-      chat_id: chatId,
-      user_id: userId,
-      start_seq: startSeq,
-      end_seq: endSeq,
+    await persistChunkFactsRow({
+      supabase,
+      chatId,
+      userId,
+      startSeq,
+      endSeq,
       facts,
       embedding,
+      replaceExisting,
     })
-
-    if (insertError) {
-      throw new Error(`Failed to insert facts: ${insertError.message}`)
-    }
 
     logFactsExtractionDebug('[Facts Extraction] Successfully stored facts', {
       chatId,
@@ -589,7 +849,10 @@ export async function createChunkFacts({
       error: error instanceof Error ? error.message : String(error),
       errorStack: error instanceof Error ? error.stack : undefined,
     })
-    // Don't throw - fact extraction failure shouldn't block summary generation
+    if (throwOnError) {
+      throw error
+    }
+    // Don't throw during background summarization - fact extraction failure shouldn't block summary generation
   }
 }
 
@@ -641,35 +904,19 @@ export async function processChunkSummaries({
 
   const existingSet = new Set(existingChunks?.map((c) => c.start_seq) ?? [])
   const toCreate = boundaries.filter((b) => !existingSet.has(b.start))
-  const transcriptMessages = (
-    await loadProjectedConversationMessages({
+  const batches = groupContiguousChunkBatches(toCreate)
+
+  for (const batch of batches) {
+    const batchWindow = await loadTranscriptBatchWindow({
       supabase,
       chatId,
+      batch,
     })
-  ).map((message) => ({
-    role: message.role,
-    content: message.content,
-  }))
 
-  for (const boundary of toCreate) {
-    try {
-      // Create chunk summary (semantic memory)
-      await createChunkSummary({
-        supabase,
-        chatId,
-        userId,
-        model,
-        provider,
-        modelName,
-        startSeq: boundary.start,
-        endSeq: boundary.end,
-        systemPrompt: chunkPrompt,
-        transcriptMessages,
-      })
-
-      if (enableFactGeneration) {
-        // Extract facts (episodic memory)
-        await createChunkFacts({
+    for (const boundary of batch.ranges) {
+      try {
+        // Create chunk summary (semantic memory)
+        await createChunkSummary({
           supabase,
           chatId,
           userId,
@@ -678,15 +925,33 @@ export async function processChunkSummaries({
           modelName,
           startSeq: boundary.start,
           endSeq: boundary.end,
-          factPrompt,
-          transcriptMessages,
+          systemPrompt: chunkPrompt,
+          transcriptMessages: batchWindow?.transcriptMessages,
+          transcriptStartSeq: batchWindow?.transcriptStartSeq,
         })
-      }
-    } catch (error) {
-      if (error && typeof error === 'object' && 'code' in error && error.code === '23505') {
-        continue
-      } else {
-        throw error
+
+        if (enableFactGeneration) {
+          // Extract facts (episodic memory)
+          await createChunkFacts({
+            supabase,
+            chatId,
+            userId,
+            model,
+            provider,
+            modelName,
+            startSeq: boundary.start,
+            endSeq: boundary.end,
+            factPrompt,
+            transcriptMessages: batchWindow?.transcriptMessages,
+            transcriptStartSeq: batchWindow?.transcriptStartSeq,
+          })
+        }
+      } catch (error) {
+        if (error && typeof error === 'object' && 'code' in error && error.code === '23505') {
+          continue
+        } else {
+          throw error
+        }
       }
     }
   }
@@ -701,7 +966,6 @@ export async function processChunkSummaries({
       modelName,
       factPrompt,
       latestCanonicalChunkEnd,
-      transcriptMessages,
     })
   }
 }

@@ -109,18 +109,6 @@ async function regenerateChunkRanges({
       expectedMessageCount: chunkSize,
     })
 
-    const { error: deleteFactsError } = await supabase
-      .from('chat_facts')
-      .delete()
-      .eq('chat_id', chatId)
-      .eq('user_id', userId)
-      .eq('start_seq', range.startSeq)
-      .eq('end_seq', range.endSeq)
-
-    if (deleteFactsError) {
-      throw new Error(`Failed to delete chunk facts for regeneration: ${deleteFactsError.message}`)
-    }
-
     if (enableFactGeneration) {
       await createChunkFacts({
         supabase,
@@ -132,7 +120,23 @@ async function regenerateChunkRanges({
         startSeq: range.startSeq,
         endSeq: range.endSeq,
         factPrompt,
+        replaceExisting: true,
+        throwOnError: true,
       })
+    } else {
+      const { error: deleteFactsError } = await supabase
+        .from('chat_facts')
+        .delete()
+        .eq('chat_id', chatId)
+        .eq('user_id', userId)
+        .eq('start_seq', range.startSeq)
+        .eq('end_seq', range.endSeq)
+
+      if (deleteFactsError) {
+        throw new Error(
+          `Failed to delete chunk facts for regeneration: ${deleteFactsError.message}`,
+        )
+      }
     }
   }
 }
@@ -178,26 +182,6 @@ async function regenerateFactRanges({
   })
 
   for (const range of ranges) {
-    logRegenerationDebug('[Regeneration] Deleting existing facts for range', {
-      chatId,
-      startSeq: range.startSeq,
-      endSeq: range.endSeq,
-    })
-
-    const { error: deleteFactsError } = await supabase
-      .from('chat_facts')
-      .delete()
-      .eq('chat_id', chatId)
-      .eq('user_id', userId)
-      .eq('start_seq', range.startSeq)
-      .eq('end_seq', range.endSeq)
-
-    if (deleteFactsError) {
-      throw new Error(
-        `Failed to delete episodic facts for regeneration: ${deleteFactsError.message}`,
-      )
-    }
-
     logRegenerationDebug('[Regeneration] Calling createChunkFacts', {
       chatId,
       startSeq: range.startSeq,
@@ -214,6 +198,8 @@ async function regenerateFactRanges({
       startSeq: range.startSeq,
       endSeq: range.endSeq,
       factPrompt,
+      replaceExisting: true,
+      throwOnError: true,
     })
   }
 

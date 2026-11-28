@@ -227,6 +227,60 @@ class SupabaseMock {
     }
     throw new Error(`Unsupported table "${table}"`)
   }
+
+  async rpc(name: string, params?: Record<string, unknown>) {
+    if (
+      name !== 'get_projected_conversation_range' &&
+      name !== 'count_projected_conversation_messages'
+    ) {
+      throw new Error(`Unsupported rpc "${name}"`)
+    }
+
+    const chatId = typeof params?.p_chat_id === 'string' ? params.p_chat_id : ''
+    const excludeTurnId =
+      name === 'count_projected_conversation_messages' &&
+      typeof params?.p_exclude_assistant_turn_id === 'string'
+        ? params.p_exclude_assistant_turn_id
+        : null
+
+    const messageById = new Map(
+      this.messages.filter((row) => row.chat_id === chatId).map((row) => [row.id, row] as const),
+    )
+    const turns = this.chatTurns
+      .filter((turn) => turn.chat_id === chatId)
+      .sort((a, b) => a.turn_index - b.turn_index)
+
+    const projected: MessageRow[] = []
+    for (const turn of turns) {
+      if (turn.user_message_id) {
+        const userMessage = messageById.get(turn.user_message_id)
+        if (userMessage?.role === 'user') {
+          projected.push({ ...userMessage })
+        }
+      }
+      if (turn.active_assistant_message_id && turn.id !== excludeTurnId) {
+        const assistantMessage = messageById.get(turn.active_assistant_message_id)
+        if (assistantMessage?.role === 'assistant') {
+          projected.push({ ...assistantMessage })
+        }
+      }
+    }
+
+    if (name === 'count_projected_conversation_messages') {
+      return { data: projected.length, error: null }
+    }
+
+    const startOrdinal = Math.max(1, Math.trunc(Number(params?.p_start_ordinal ?? 1)))
+    const endOrdinal = Math.trunc(Number(params?.p_end_ordinal ?? 0))
+    if (endOrdinal < startOrdinal) {
+      return { data: [], error: null }
+    }
+
+    return {
+      data: projected.slice(startOrdinal - 1, endOrdinal),
+      error: null,
+    }
+  }
 }
 
 function deriveChatTurns(messages: MessageRow[]): ChatTurnRow[] {
@@ -613,5 +667,30 @@ describe('updateSummaries integration smoke tests', () => {
     const [chunk] = supabaseMock.chatSummaries
     expect(chunk.summary).toContain('Summary failed')
     expect(chunk.token_count).toBeNull()
+  })
+
+  it('does not create chunk 1-10 early when 19 real messages are accompanied by a dangling turn pointer', async () => {
+    const supabaseMock = createSupabaseMock(makeMessages(CHUNK_SIZE * 2 - 1))
+    supabaseMock.chatTurns.push({
+      id: 'turn-dangling',
+      chat_id: 'chat-1',
+      turn_index: supabaseMock.chatTurns.length + 1,
+      user_message_id: 'msg-dangling-not-inserted',
+      active_assistant_message_id: null,
+    })
+
+    generateTextMock.mockResolvedValue(createGenerateTextResult('should not run', 10))
+
+    await updateSummaries({
+      supabase: supabaseMock as unknown as ChatSummariesSupabaseClient,
+      chatId: 'chat-1',
+      userId: 'test-user-id',
+      model: MODEL,
+      provider: 'google',
+      modelName: 'test-model',
+    })
+
+    expect(generateTextMock).not.toHaveBeenCalled()
+    expect(supabaseMock.chatSummaries).toHaveLength(0)
   })
 })

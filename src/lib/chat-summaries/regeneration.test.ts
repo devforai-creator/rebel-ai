@@ -139,6 +139,12 @@ describe('regeneration helpers', () => {
 
   it('ignores invalid range entries and de-duplicates overlapping fact requests', async () => {
     const supabase = createChatSummariesSupabaseMock({
+      messages: Array.from({ length: 20 }, (_, idx) => ({
+        role: idx % 2 === 0 ? 'user' : 'assistant',
+        content: `msg-${idx + 1}`,
+        sequence: idx + 1,
+        chat_id: 'chat-1',
+      })),
       chatSummaries: [
         {
           chat_id: 'chat-1',
@@ -185,11 +191,21 @@ describe('regeneration helpers', () => {
     expect(createChunkFactsMock).toHaveBeenCalledTimes(2)
     expect(createChunkFactsMock).toHaveBeenNthCalledWith(
       1,
-      expect.objectContaining({ startSeq: 1, endSeq: 10 }),
+      expect.objectContaining({
+        startSeq: 1,
+        endSeq: 10,
+        replaceExisting: true,
+        throwOnError: true,
+      }),
     )
     expect(createChunkFactsMock).toHaveBeenNthCalledWith(
       2,
-      expect.objectContaining({ startSeq: 11, endSeq: 20 }),
+      expect.objectContaining({
+        startSeq: 11,
+        endSeq: 20,
+        replaceExisting: true,
+        throwOnError: true,
+      }),
     )
   })
 
@@ -350,17 +366,19 @@ describe('regeneration helpers', () => {
     ])
   })
 
-  it('throws when deleting episodic facts for fact-only regeneration fails', async () => {
-    const supabase = {
-      from: (table: string) => {
-        if (table === 'chat_facts') {
-          return {
-            delete: () => createDeleteResultBuilder({ message: 'delete facts failed' }),
-          }
-        }
-        throw new Error(`Unexpected table: ${table}`)
-      },
-    }
+  it('preserves existing facts and propagates errors when fact-only regeneration fails', async () => {
+    createChunkFactsMock.mockRejectedValue(new Error('model timeout'))
+    const supabase = createChatSummariesSupabaseMock({
+      chatFacts: [
+        {
+          chat_id: 'chat-1',
+          user_id: 'user-1',
+          start_seq: 1,
+          end_seq: 10,
+          facts: '- existing fact',
+        },
+      ],
+    })
     const { processRegenerationRequests } = await import('./regeneration')
 
     await expect(
@@ -378,7 +396,60 @@ describe('regeneration helpers', () => {
           factRanges: [{ startSeq: 1, endSeq: 10 }],
         },
       }),
-    ).rejects.toThrow('Failed to delete episodic facts for regeneration: delete facts failed')
+    ).rejects.toThrow('model timeout')
+
+    expect(supabase.state.chatFacts).toEqual([
+      expect.objectContaining({
+        chat_id: 'chat-1',
+        start_seq: 1,
+        end_seq: 10,
+        facts: '- existing fact',
+      }),
+    ])
+  })
+
+  it('preserves existing facts and propagates errors when fact extraction fails during chunk regeneration', async () => {
+    createChunkSummaryMock.mockResolvedValue(undefined)
+    createChunkFactsMock.mockRejectedValue(new Error('fact model timeout'))
+    const supabase = createChatSummariesSupabaseMock({
+      chatFacts: [
+        {
+          chat_id: 'chat-1',
+          user_id: 'user-1',
+          start_seq: 1,
+          end_seq: 10,
+          facts: '- existing chunk fact',
+        },
+      ],
+    })
+    const { processRegenerationRequests } = await import('./regeneration')
+
+    await expect(
+      processRegenerationRequests({
+        supabase: supabase as unknown as SupabaseClientType,
+        chatId: 'chat-1',
+        userId: 'user-1',
+        model: mockModel,
+        provider: 'openai',
+        modelName: 'gpt-4o',
+        chunkPrompt: 'CHUNK',
+        metaPrompt: 'META',
+        factPrompt: 'FACT',
+        regenerate: {
+          chunkRanges: [{ startSeq: 1, endSeq: 10 }],
+        },
+      }),
+    ).rejects.toThrow('fact model timeout')
+
+    expect(createChunkSummaryMock).toHaveBeenCalledTimes(1)
+    expect(supabase.state.chatFacts).toEqual([
+      expect.objectContaining({
+        chat_id: 'chat-1',
+        start_seq: 1,
+        end_seq: 10,
+        facts: '- existing chunk fact',
+      }),
+    ])
   })
 
   it('skips meta regeneration when no chunk summaries are available', async () => {

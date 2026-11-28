@@ -32,6 +32,7 @@
     "test:rls": "bash -c 'set -euo pipefail; STATUS=$(supabase status --output json); SUPABASE_URL=$(echo \"$STATUS\" | jq -r .API_URL); SUPABASE_SERVICE_ROLE_KEY=$(echo \"$STATUS\" | jq -r .SERVICE_ROLE_KEY); SUPABASE_ANON_KEY=$(echo \"$STATUS\" | jq -r .ANON_KEY); [[ -z \"$SUPABASE_URL\" || \"$SUPABASE_URL\" == \"null\" ]] && echo \"Error: SUPABASE_URL is null - is supabase running?\" && exit 1; [[ -z \"$SUPABASE_SERVICE_ROLE_KEY\" || \"$SUPABASE_SERVICE_ROLE_KEY\" == \"null\" ]] && echo \"Error: SERVICE_ROLE_KEY is null\" && exit 1; [[ -z \"$SUPABASE_ANON_KEY\" || \"$SUPABASE_ANON_KEY\" == \"null\" ]] && echo \"Error: ANON_KEY is null\" && exit 1; SUPABASE_URL=\"$SUPABASE_URL\" SUPABASE_SERVICE_ROLE_KEY=\"$SUPABASE_SERVICE_ROLE_KEY\" SUPABASE_ANON_KEY=\"$SUPABASE_ANON_KEY\" RLS_TESTS_ENABLED=true vitest run src/lib/rls/'",
     "test:db": "npm run test:rls",
     "test:db:chat-access": "supabase test db supabase/tests/chat_access.test.sql",
+    "test:db:projected-range": "supabase test db supabase/tests/projected_conversation_range.test.sql",
     "test:db:grants": "node scripts/test-data-api-grants.js",
     "test:vault": "bash -lc 'set -a && source .env.local && set +a && vitest run tests/security/get_decrypted_secret.test.ts'",
     "chat:jobs": "node scripts/run-chat-jobs.js",

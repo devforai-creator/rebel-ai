@@ -11,9 +11,18 @@ export type FactEmbeddingProfileSettings = Pick<
   Profile,
   'voyage_embedding_api_key_id' | 'enable_episodic_rag'
 >
-type FactEmbeddingAccess = {
-  client: VoyageAIClient
-}
+type FactEmbeddingAccessResult =
+  | {
+      status: 'ready'
+      client: VoyageAIClient
+    }
+  | {
+      status: 'unconfigured'
+    }
+  | {
+      status: 'error'
+      error: Error
+    }
 
 /** Default embedding model from registry - change in registry.ts to update */
 const VOYAGE_EMBEDDING_MODEL = getDefaultModelForProvider('voyage_embeddings')
@@ -22,7 +31,7 @@ const EMBEDDINGS_DEBUG_ENABLED = process.env.EMBEDDINGS_DEBUG === 'true'
 const clientCache = new Map<string, VoyageAIClient>()
 const embeddingAccessCache = new WeakMap<
   ServerSupabaseClient,
-  Map<string, Promise<FactEmbeddingAccess | null>>
+  Map<string, Promise<FactEmbeddingAccessResult>>
 >()
 
 function logEmbeddingsDebug(...args: unknown[]): void {
@@ -48,26 +57,32 @@ async function loadFactEmbeddingAccess({
   userId: string
   supabase: ServerSupabaseClient
   profileSettings?: FactEmbeddingProfileSettings | null
-}): Promise<FactEmbeddingAccess | null> {
-  const resolvedProfile =
-    profileSettings ?? (await loadFactEmbeddingProfileSettings(userId, supabase))
+}): Promise<FactEmbeddingAccessResult> {
+  const profileResult = profileSettings
+    ? ({ status: 'ok', profile: profileSettings } as const)
+    : await loadFactEmbeddingProfileSettings(userId, supabase)
 
+  if (profileResult.status === 'error') {
+    return profileResult
+  }
+
+  const resolvedProfile = profileResult.profile
   if (!resolvedProfile?.enable_episodic_rag || !resolvedProfile.voyage_embedding_api_key_id) {
     logEmbeddingsDebug('[Embeddings] Early return: profile check failed', {
       userId,
       enableEpisodicRag: resolvedProfile?.enable_episodic_rag,
       hasVoyageApiKeyId: !!resolvedProfile?.voyage_embedding_api_key_id,
     })
-    return null
+    return { status: 'unconfigured' }
   }
 
-  const apiKey = await loadVoyageApiKey({
+  const apiKeyResult = await loadVoyageApiKey({
     supabase,
     userId,
     apiKeyId: resolvedProfile.voyage_embedding_api_key_id,
   })
-  if (!apiKey) {
-    return null
+  if (apiKeyResult.status !== 'ok') {
+    return apiKeyResult
   }
 
   logEmbeddingsDebug('[Embeddings] Starting Vault secret retrieval', {
@@ -77,7 +92,7 @@ async function loadFactEmbeddingAccess({
 
   const adminClient = createAdminClient()
   const rpcArgs: Database['public']['Functions']['get_decrypted_secret']['Args'] = {
-    secret_name: apiKey.vault_secret_name,
+    secret_name: apiKeyResult.apiKey.vault_secret_name,
     requester: userId,
   }
   const { data: secret, error: decryptError } = await getDecryptedSecret(adminClient, rpcArgs)
@@ -90,10 +105,16 @@ async function loadFactEmbeddingAccess({
       secretType: typeof secret,
       secretLength: typeof secret === 'string' ? secret.length : 0,
     })
-    return null
+    return {
+      status: 'error',
+      error: new Error(
+        `Failed to retrieve Voyage API key${decryptError?.message ? `: ${decryptError.message}` : ''}`,
+      ),
+    }
   }
 
   return {
+    status: 'ready',
     client: getVoyageClient(secret),
   }
 }
@@ -101,23 +122,40 @@ async function loadFactEmbeddingAccess({
 async function loadFactEmbeddingProfileSettings(
   userId: string,
   supabase: ServerSupabaseClient,
-): Promise<FactEmbeddingProfileSettings | null> {
+): Promise<
+  { status: 'ok'; profile: FactEmbeddingProfileSettings | null } | { status: 'error'; error: Error }
+> {
   const { data: profile, error: profileError } = await supabase
     .from('profiles')
     .select('voyage_embedding_api_key_id, enable_episodic_rag')
     .eq('id', userId)
     .single<FactEmbeddingProfileSettings>()
 
-  if (profileError || !profile) {
+  if (profileError) {
     logEmbeddingsDebug('[Embeddings] Early return: profile lookup failed', {
       userId,
-      hasProfileError: !!profileError,
-      profileErrorMessage: profileError?.message,
+      hasProfileError: true,
+      profileErrorMessage: profileError.message,
     })
-    return null
+    if (profileError.code === 'PGRST116') {
+      return { status: 'ok', profile: null }
+    }
+    return {
+      status: 'error',
+      error: new Error(`Failed to load embedding profile settings: ${profileError.message}`),
+    }
   }
 
-  return profile
+  if (!profile) {
+    logEmbeddingsDebug('[Embeddings] Early return: profile lookup failed', {
+      userId,
+      hasProfileError: false,
+      profileErrorMessage: undefined,
+    })
+    return { status: 'ok', profile: null }
+  }
+
+  return { status: 'ok', profile }
 }
 
 async function loadVoyageApiKey({
@@ -128,7 +166,11 @@ async function loadVoyageApiKey({
   supabase: ServerSupabaseClient
   userId: string
   apiKeyId: string
-}): Promise<Pick<ApiKey, 'vault_secret_name'> | null> {
+}): Promise<
+  | { status: 'ok'; apiKey: Pick<ApiKey, 'vault_secret_name'> }
+  | { status: 'unconfigured' }
+  | { status: 'error'; error: Error }
+> {
   type VoyageApiKeyRow = Pick<ApiKey, 'vault_secret_name' | 'provider' | 'is_active'>
   const { data: apiKey, error: apiKeyError } = await supabase
     .from('api_keys')
@@ -137,7 +179,20 @@ async function loadVoyageApiKey({
     .eq('user_id', userId)
     .single<VoyageApiKeyRow>()
 
-  if (apiKeyError || !apiKey || !apiKey.is_active || apiKey.provider !== 'voyage_embeddings') {
+  if (apiKeyError && apiKeyError.code !== 'PGRST116') {
+    logEmbeddingsDebug('[Embeddings] Early return: API key check failed', {
+      userId,
+      hasApiKeyError: true,
+      apiKeyErrorMessage: apiKeyError.message,
+      expectedProvider: 'voyage_embeddings',
+    })
+    return {
+      status: 'error',
+      error: new Error(`Failed to load Voyage API key: ${apiKeyError.message}`),
+    }
+  }
+
+  if (!apiKey || !apiKey.is_active || apiKey.provider !== 'voyage_embeddings') {
     logEmbeddingsDebug('[Embeddings] Early return: API key check failed', {
       userId,
       hasApiKeyError: !!apiKeyError,
@@ -147,10 +202,10 @@ async function loadVoyageApiKey({
       provider: apiKey?.provider,
       expectedProvider: 'voyage_embeddings',
     })
-    return null
+    return { status: 'unconfigured' }
   }
 
-  return apiKey
+  return { status: 'ok', apiKey }
 }
 
 function getCachedFactEmbeddingAccess({
@@ -161,10 +216,10 @@ function getCachedFactEmbeddingAccess({
   userId: string
   supabase: ServerSupabaseClient
   profileSettings?: FactEmbeddingProfileSettings | null
-}): Promise<FactEmbeddingAccess | null> {
+}): Promise<FactEmbeddingAccessResult> {
   let perClientCache = embeddingAccessCache.get(supabase)
   if (!perClientCache) {
-    perClientCache = new Map<string, Promise<FactEmbeddingAccess | null>>()
+    perClientCache = new Map<string, Promise<FactEmbeddingAccessResult>>()
     embeddingAccessCache.set(supabase, perClientCache)
   }
 
@@ -178,6 +233,11 @@ function getCachedFactEmbeddingAccess({
     userId,
     supabase,
     profileSettings,
+  }).then((result) => {
+    if (result.status === 'error') {
+      perClientCache?.delete(userId)
+    }
+    return result
   })
   perClientCache.set(userId, accessPromise)
   return accessPromise
@@ -189,8 +249,11 @@ export async function generateFactEmbedding(
   supabase: ServerSupabaseClient,
   options?: {
     profileSettings?: FactEmbeddingProfileSettings | null
+    throwOnError?: boolean
   },
 ): Promise<number[] | null> {
+  const throwOnError = options?.throwOnError ?? false
+
   if (!text?.trim()) {
     return null
   }
@@ -200,7 +263,13 @@ export async function generateFactEmbedding(
     supabase,
     profileSettings: options?.profileSettings,
   })
-  if (!access) {
+  if (access.status === 'unconfigured') {
+    return null
+  }
+  if (access.status === 'error') {
+    if (throwOnError) {
+      throw access.error
+    }
     return null
   }
 
@@ -227,7 +296,14 @@ export async function generateFactEmbedding(
       dataLength: response.data?.length,
     })
 
-    return success ? embedding : null
+    if (!success) {
+      if (throwOnError) {
+        throw new Error('Voyage embedding response did not include an embedding vector')
+      }
+      return null
+    }
+
+    return embedding
   } catch (error) {
     console.error('[Embeddings] Failed to generate embedding', {
       userId,
@@ -235,6 +311,9 @@ export async function generateFactEmbedding(
       errorStack: error instanceof Error ? error.stack : undefined,
       errorName: error instanceof Error ? error.name : undefined,
     })
+    if (throwOnError) {
+      throw error
+    }
     return null
   }
 }

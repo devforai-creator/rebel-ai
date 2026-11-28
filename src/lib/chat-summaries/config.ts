@@ -4,6 +4,7 @@ import { LLM_OUTPUT_LIMITS } from '@/lib/llm/output-limits'
 // Core configuration constants
 export const CONTEXT_WINDOW = CHAT_CONTEXT_WINDOW
 export const CHUNK_SIZE = 10
+export const CHUNK_TRANSCRIPT_BATCH_CHUNKS = 10
 export const SUMMARY_GROUP_SIZE = 10
 export const META_SUMMARY_CONTEXT_ROLLOVER_MESSAGES = CHUNK_SIZE * SUMMARY_GROUP_SIZE
 export const SUPER_SUMMARY_GROUP_SIZE = 4

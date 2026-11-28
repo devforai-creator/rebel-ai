@@ -170,6 +170,9 @@ jobs:
       - name: Verify chat reference and private stream authorization
         run: npm run test:db:chat-access
 
+      - name: Verify projected conversation range and count RPCs
+        run: npm run test:db:projected-range
+
       - name: Verify explicit Data API grants without automatic privileges
         run: npm run test:db:grants
 

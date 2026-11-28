@@ -535,47 +535,18 @@ describe('chunk-summarizer', () => {
   })
 
   it('throws when chunk message query fails', async () => {
+    const baseSupabase = createChatSummariesSupabaseMock({
+      messages: [
+        { role: 'user', content: 'hi', sequence: 1, chat_id: 'chat-1' },
+        { role: 'assistant', content: 'response', sequence: 2, chat_id: 'chat-1' },
+      ],
+    })
     const failingSupabase = {
-      from: (table: string) => {
-        if (table === 'chat_turns') {
-          return {
-            select: () => ({
-              eq: () => ({
-                order: () => ({
-                  limit() {
-                    return this
-                  },
-                  data: [
-                    {
-                      id: 'turn-1',
-                      turn_index: 1,
-                      user_message_id: 'msg-1',
-                      active_assistant_message_id: 'msg-2',
-                    },
-                  ],
-                  error: null,
-                }),
-              }),
-            }),
-          }
-        }
-        if (table === 'messages') {
-          return {
-            select: () => ({
-              in: async () => ({
-                data: null,
-                error: { message: 'db unavailable' },
-              }),
-            }),
-          }
-        }
-        if (table === 'chat_summaries') {
-          return {
-            insert: async () => ({ error: null }),
-          }
-        }
-        throw new Error(`Unexpected table: ${table}`)
-      },
+      from: baseSupabase.from,
+      rpc: async () => ({
+        data: null,
+        error: { message: 'db unavailable' },
+      }),
     }
     const { createChunkSummary } = await import('./chunk-summarizer')
 
@@ -592,7 +563,7 @@ describe('chunk-summarizer', () => {
         systemPrompt: 'SYS',
       }),
     ).rejects.toThrow(
-      'Failed to load chunk messages: Failed to load projected messages: db unavailable',
+      'Failed to load chunk messages: Failed to load projected conversation range: db unavailable',
     )
   })
 
@@ -757,21 +728,6 @@ describe('chunk-summarizer', () => {
   it('returns early when createChunkFacts cannot load messages', async () => {
     const failingSupabase = {
       from: (table: string) => {
-        if (table === 'chat_turns') {
-          return {
-            select: () => ({
-              eq: () => ({
-                order: () => ({
-                  limit() {
-                    return this
-                  },
-                  data: null,
-                  error: { message: 'messages table error', code: 'XX001' },
-                }),
-              }),
-            }),
-          }
-        }
         if (table === 'chat_facts') {
           return {
             insert: async () => ({ error: null }),
@@ -779,7 +735,12 @@ describe('chunk-summarizer', () => {
         }
         throw new Error(`Unexpected table: ${table}`)
       },
+      rpc: async () => ({
+        data: null,
+        error: { message: 'messages table error', code: 'XX001' },
+      }),
     }
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     const { createChunkFacts } = await import('./chunk-summarizer')
 
     await expect(
@@ -795,6 +756,12 @@ describe('chunk-summarizer', () => {
         factPrompt: 'FACT',
       }),
     ).resolves.toBeUndefined()
+    expect(errorSpy).toHaveBeenCalledWith(
+      '[Facts Extraction] Failed to load messages',
+      expect.objectContaining({
+        error: 'Failed to load projected conversation range: messages table error',
+      }),
+    )
   })
 
   it('skips createChunkFacts when response has no bullet points', async () => {
@@ -834,57 +801,23 @@ describe('chunk-summarizer', () => {
       finishReason: 'stop',
     })
 
-    const chatFactsTable = {
-      insert: async () => ({
-        error: { message: 'insert failed' },
-      }),
-    }
+    const baseSupabase = createChatSummariesSupabaseMock({
+      messages: [
+        { role: 'user', content: 'hi', sequence: 1, chat_id: 'chat-1' },
+        { role: 'assistant', content: 'response', sequence: 2, chat_id: 'chat-1' },
+      ],
+    })
+    const insertMock = vi.fn().mockResolvedValue({
+      error: { message: 'insert failed' },
+    })
     const supabase = {
       from: (table: string) => {
-        if (table === 'chat_turns') {
-          return {
-            select: () => ({
-              eq: () => ({
-                order: () => ({
-                  limit() {
-                    return this
-                  },
-                  data: [
-                    {
-                      id: 'turn-1',
-                      turn_index: 1,
-                      user_message_id: 'msg-1',
-                      active_assistant_message_id: 'msg-2',
-                    },
-                  ],
-                  error: null,
-                }),
-              }),
-            }),
-          }
+        if (table === 'chat_facts') {
+          return { insert: insertMock }
         }
-        if (table === 'messages') {
-          return {
-            select: () => ({
-              in: async () => ({
-                data: [
-                  { id: 'msg-1', role: 'user', content: 'hi', sequence: 1, chat_id: 'chat-1' },
-                  {
-                    id: 'msg-2',
-                    role: 'assistant',
-                    content: 'response',
-                    sequence: 2,
-                    chat_id: 'chat-1',
-                  },
-                ],
-                error: null,
-              }),
-            }),
-          }
-        }
-        if (table === 'chat_facts') return chatFactsTable
-        throw new Error(`Unexpected table: ${table}`)
+        return baseSupabase.from(table)
       },
+      rpc: baseSupabase.rpc,
     }
     const { createChunkFacts } = await import('./chunk-summarizer')
 
@@ -901,6 +834,7 @@ describe('chunk-summarizer', () => {
         factPrompt: 'FACT',
       }),
     ).resolves.toBeUndefined()
+    expect(insertMock).toHaveBeenCalledTimes(1)
   })
 
   it('processes chunk summaries skipping already processed boundaries', async () => {
@@ -1062,76 +996,29 @@ describe('chunk-summarizer', () => {
       finishReason: 'stop',
     })
     let insertCallCount = 0
+    const baseSupabase = createChatSummariesSupabaseMock({
+      messages: Array.from({ length: 30 }, (_, idx) => ({
+        role: 'user',
+        content: `m-${idx + 1}`,
+        sequence: idx + 1,
+        chat_id: 'chat-1',
+      })),
+    })
     const supabase = {
       from: (table: string) => {
         if (table === 'chat_summaries') {
+          const baseTable = baseSupabase.from(table)
           return {
-            select: () => {
-              const builder = {
-                eq: () => builder,
-                lte: () => builder,
-                order: async () => ({ data: [], error: null }),
-                in: async () => ({ data: [], error: null }),
-              }
-              return builder
-            },
+            select: baseTable.select,
             insert: async () => {
               insertCallCount += 1
               throw { code: '23505' }
             },
           }
         }
-        if (table === 'chat_turns') {
-          return {
-            select: () => ({
-              eq: () => ({
-                order: () => ({
-                  limit() {
-                    return this
-                  },
-                  data: Array.from({ length: 30 }, (_, idx) => ({
-                    id: `turn-${idx + 1}`,
-                    turn_index: idx + 1,
-                    user_message_id: `msg-${idx + 1}`,
-                    active_assistant_message_id: null,
-                  })),
-                  error: null,
-                }),
-              }),
-            }),
-          }
-        }
-        if (table === 'messages') {
-          return {
-            select: () => ({
-              in: async () => ({
-                data: Array.from({ length: 30 }, (_, idx) => ({
-                  id: `msg-${idx + 1}`,
-                  role: 'user',
-                  content: `m-${idx + 1}`,
-                  sequence: idx + 1,
-                  chat_id: 'chat-1',
-                })),
-                error: null,
-              }),
-            }),
-          }
-        }
-        if (table === 'chat_facts') {
-          return {
-            select: () => {
-              const builder = {
-                eq: () => builder,
-                lte: () => builder,
-                order: async () => ({ data: [], error: null }),
-              }
-              return builder
-            },
-            insert: async () => ({ error: null }),
-          }
-        }
-        throw new Error(`Unexpected table: ${table}`)
+        return baseSupabase.from(table)
       },
+      rpc: baseSupabase.rpc,
     }
     const chunkModule = await import('./chunk-summarizer')
 
@@ -1160,64 +1047,29 @@ describe('chunk-summarizer', () => {
       finishReason: 'stop',
     })
     let insertCallCount = 0
+    const baseSupabase = createChatSummariesSupabaseMock({
+      messages: Array.from({ length: 30 }, (_, idx) => ({
+        role: 'user',
+        content: `m-${idx + 1}`,
+        sequence: idx + 1,
+        chat_id: 'chat-1',
+      })),
+    })
     const supabase = {
       from: (table: string) => {
         if (table === 'chat_summaries') {
+          const baseTable = baseSupabase.from(table)
           return {
-            select: () => {
-              const builder = {
-                eq: () => builder,
-                in: async () => ({ data: [], error: null }),
-              }
-              return builder
-            },
+            select: baseTable.select,
             insert: async () => {
               insertCallCount += 1
               throw new Error('insert failed')
             },
           }
         }
-        if (table === 'chat_turns') {
-          return {
-            select: () => ({
-              eq: () => ({
-                order: () => ({
-                  limit() {
-                    return this
-                  },
-                  data: Array.from({ length: 30 }, (_, idx) => ({
-                    id: `turn-${idx + 1}`,
-                    turn_index: idx + 1,
-                    user_message_id: `msg-${idx + 1}`,
-                    active_assistant_message_id: null,
-                  })),
-                  error: null,
-                }),
-              }),
-            }),
-          }
-        }
-        if (table === 'messages') {
-          return {
-            select: () => ({
-              in: async () => ({
-                data: Array.from({ length: 30 }, (_, idx) => ({
-                  id: `msg-${idx + 1}`,
-                  role: 'user',
-                  content: `m-${idx + 1}`,
-                  sequence: idx + 1,
-                  chat_id: 'chat-1',
-                })),
-                error: null,
-              }),
-            }),
-          }
-        }
-        if (table === 'chat_facts') {
-          return { insert: async () => ({ error: null }) }
-        }
-        throw new Error(`Unexpected table: ${table}`)
+        return baseSupabase.from(table)
       },
+      rpc: baseSupabase.rpc,
     }
     const chunkModule = await import('./chunk-summarizer')
 
@@ -1237,5 +1089,475 @@ describe('chunk-summarizer', () => {
     ).rejects.toThrow('insert failed')
 
     expect(insertCallCount).toBe(1)
+  })
+
+  it('groups contiguous chunk ranges into bounded batches without bridging gaps', async () => {
+    const { groupContiguousChunkBatches } = await import('./chunk-summarizer')
+
+    expect(
+      groupContiguousChunkBatches(
+        [
+          { start: 51, end: 60 },
+          { start: 11, end: 20 },
+          { start: 21, end: 30 },
+          { start: 31, end: 40 },
+          { start: 61, end: 70 },
+        ],
+        2,
+      ),
+    ).toEqual([
+      {
+        start: 11,
+        end: 30,
+        ranges: [
+          { start: 11, end: 20 },
+          { start: 21, end: 30 },
+        ],
+      },
+      {
+        start: 31,
+        end: 40,
+        ranges: [{ start: 31, end: 40 }],
+      },
+      {
+        start: 51,
+        end: 70,
+        ranges: [
+          { start: 51, end: 60 },
+          { start: 61, end: 70 },
+        ],
+      },
+    ])
+  })
+
+  it('loads only the target chunk messages once and reuses them for summary and facts in long chats', async () => {
+    generateFactEmbeddingMock.mockResolvedValue([0.1, 0.2, 0.3])
+    generateTextMock
+      .mockResolvedValueOnce({
+        text: 'chunk 181-190 summary',
+        usage: { outputTokens: 12 },
+        finishReason: 'stop',
+      })
+      .mockResolvedValueOnce({
+        text: '- Key event in 181-190',
+        finishReason: 'stop',
+      })
+
+    const existingSummaries = Array.from({ length: 18 }, (_, idx) => ({
+      start_seq: idx * CHUNK_SIZE + 1,
+      end_seq: (idx + 1) * CHUNK_SIZE,
+      chat_id: 'chat-1',
+      level: SUMMARY_LEVEL_CHUNK,
+      summary: `existing-${idx + 1}`,
+    }))
+    const existingFacts = Array.from({ length: 18 }, (_, idx) => ({
+      start_seq: idx * CHUNK_SIZE + 1,
+      end_seq: (idx + 1) * CHUNK_SIZE,
+      chat_id: 'chat-1',
+      user_id: 'user-1',
+      facts: `- existing fact ${idx + 1}`,
+    }))
+    const baseSupabase = createChatSummariesSupabaseMock({
+      messages: Array.from({ length: 200 }, (_, idx) => ({
+        role: idx % 2 === 0 ? 'user' : 'assistant',
+        content: `msg-${idx + 1}`,
+        sequence: idx + 1,
+        chat_id: 'chat-1',
+      })),
+      chatSummaries: existingSummaries,
+      chatFacts: existingFacts,
+    })
+
+    const rpcCalls: Array<{ name: string; params: unknown }> = []
+    const instrumentedSupabase = {
+      from: baseSupabase.from,
+      rpc: async (name: string, params?: unknown) => {
+        rpcCalls.push({ name, params })
+        return baseSupabase.rpc(name, params)
+      },
+    }
+
+    const { processChunkSummaries } = await import('./chunk-summarizer')
+    await processChunkSummaries({
+      supabase: instrumentedSupabase as unknown as SupabaseClientType,
+      chatId: 'chat-1',
+      userId: 'user-1',
+      model: mockModel,
+      provider: 'google',
+      modelName: 'gemini',
+      totalMessages: 200,
+      previousEnd: 180,
+      chunkPrompt: 'SYS',
+      factPrompt: 'FACT',
+    })
+
+    expect(rpcCalls).toEqual([
+      {
+        name: 'get_projected_conversation_range',
+        params: {
+          p_chat_id: 'chat-1',
+          p_start_ordinal: 181,
+          p_end_ordinal: 190,
+        },
+      },
+    ])
+    expect(generateTextMock).toHaveBeenCalledTimes(2)
+
+    const summaryPrompt = generateTextMock.mock.calls[0][0].prompt as string
+    const factPrompt = generateTextMock.mock.calls[1][0].prompt as string
+    expect(summaryPrompt).toContain('USER: msg-181')
+    expect(summaryPrompt).toContain('ASSISTANT: msg-190')
+    expect(summaryPrompt).not.toContain('msg-180')
+    expect(summaryPrompt).not.toContain('msg-191')
+    expect(factPrompt).toContain('USER: msg-181')
+    expect(factPrompt).toContain('ASSISTANT: msg-190')
+    expect(factPrompt).not.toContain('msg-180')
+  })
+
+  it('batches contiguous backlogged chunks into a single bounded range query', async () => {
+    generateTextMock.mockResolvedValue({
+      text: 'batched chunk summary',
+      usage: { outputTokens: 8 },
+      finishReason: 'stop',
+    })
+
+    const baseSupabase = createChatSummariesSupabaseMock({
+      messages: Array.from({ length: 100 }, (_, idx) => ({
+        role: idx % 2 === 0 ? 'user' : 'assistant',
+        content: `m-${idx + 1}`,
+        sequence: idx + 1,
+        chat_id: 'chat-1',
+      })),
+    })
+
+    const rpcCalls: Array<{ name: string; params: unknown }> = []
+    const instrumentedSupabase = {
+      from: baseSupabase.from,
+      rpc: async (name: string, params?: unknown) => {
+        rpcCalls.push({ name, params })
+        return baseSupabase.rpc(name, params)
+      },
+    }
+
+    const { processChunkSummaries } = await import('./chunk-summarizer')
+    await processChunkSummaries({
+      supabase: instrumentedSupabase as unknown as SupabaseClientType,
+      chatId: 'chat-1',
+      userId: 'user-1',
+      model: mockModel,
+      provider: 'google',
+      modelName: 'gemini',
+      totalMessages: 100,
+      previousEnd: 60,
+      chunkPrompt: 'SYS',
+      factPrompt: 'FACT',
+      enableFactGeneration: false,
+    })
+
+    expect(rpcCalls).toEqual([
+      {
+        name: 'get_projected_conversation_range',
+        params: {
+          p_chat_id: 'chat-1',
+          p_start_ordinal: 61,
+          p_end_ordinal: 90,
+        },
+      },
+    ])
+    expect(generateTextMock).toHaveBeenCalledTimes(3)
+    expect(generateTextMock.mock.calls[0][0].prompt).toContain('USER: m-61')
+    expect(generateTextMock.mock.calls[0][0].prompt).toContain('ASSISTANT: m-70')
+    expect(generateTextMock.mock.calls[1][0].prompt).toContain('USER: m-71')
+    expect(generateTextMock.mock.calls[1][0].prompt).toContain('ASSISTANT: m-80')
+    expect(generateTextMock.mock.calls[2][0].prompt).toContain('USER: m-81')
+    expect(generateTextMock.mock.calls[2][0].prompt).toContain('ASSISTANT: m-90')
+  })
+
+  it('loads only the missing chunk range when backfilling facts and regenerating chunks', async () => {
+    generateFactEmbeddingMock.mockResolvedValue([0.2, 0.4, 0.6])
+    generateTextMock
+      .mockResolvedValueOnce({
+        text: '- Backfilled fact for 21-30',
+        finishReason: 'stop',
+      })
+      .mockResolvedValueOnce({
+        text: 'Regenerated summary for 41-50',
+        usage: { outputTokens: 10 },
+        finishReason: 'stop',
+      })
+
+    const chunkSummaries = Array.from({ length: 9 }, (_, idx) => ({
+      start_seq: idx * CHUNK_SIZE + 1,
+      end_seq: (idx + 1) * CHUNK_SIZE,
+      chat_id: 'chat-1',
+      level: SUMMARY_LEVEL_CHUNK,
+      summary: `chunk-${idx + 1}`,
+    }))
+    const existingFacts = chunkSummaries
+      .filter((row) => row.start_seq !== 21)
+      .map((row) => ({
+        start_seq: row.start_seq,
+        end_seq: row.end_seq,
+        chat_id: 'chat-1',
+        user_id: 'user-1',
+        facts: `- existing ${row.start_seq}-${row.end_seq}`,
+      }))
+
+    const baseSupabase = createChatSummariesSupabaseMock({
+      messages: Array.from({ length: 100 }, (_, idx) => ({
+        role: idx % 2 === 0 ? 'user' : 'assistant',
+        content: `item-${idx + 1}`,
+        sequence: idx + 1,
+        chat_id: 'chat-1',
+      })),
+      chatSummaries: chunkSummaries,
+      chatFacts: existingFacts,
+    })
+
+    const rpcCalls: Array<{ name: string; params: unknown }> = []
+    const instrumentedSupabase = {
+      from: baseSupabase.from,
+      rpc: async (name: string, params?: unknown) => {
+        rpcCalls.push({ name, params })
+        return baseSupabase.rpc(name, params)
+      },
+    }
+
+    const { processChunkSummaries, createChunkSummary } = await import('./chunk-summarizer')
+
+    await processChunkSummaries({
+      supabase: instrumentedSupabase as unknown as SupabaseClientType,
+      chatId: 'chat-1',
+      userId: 'user-1',
+      model: mockModel,
+      provider: 'google',
+      modelName: 'gemini',
+      totalMessages: 100,
+      previousEnd: 90,
+      chunkPrompt: 'SYS',
+      factPrompt: 'FACT',
+    })
+
+    await createChunkSummary({
+      supabase: instrumentedSupabase as unknown as SupabaseClientType,
+      chatId: 'chat-1',
+      userId: 'user-1',
+      model: mockModel,
+      provider: 'google',
+      modelName: 'gemini',
+      startSeq: 41,
+      endSeq: 50,
+      systemPrompt: 'SYS',
+    })
+
+    expect(rpcCalls).toEqual([
+      {
+        name: 'get_projected_conversation_range',
+        params: {
+          p_chat_id: 'chat-1',
+          p_start_ordinal: 21,
+          p_end_ordinal: 30,
+        },
+      },
+      {
+        name: 'get_projected_conversation_range',
+        params: {
+          p_chat_id: 'chat-1',
+          p_start_ordinal: 41,
+          p_end_ordinal: 50,
+        },
+      },
+    ])
+    expect(generateTextMock.mock.calls[0][0].prompt).toContain('USER: item-21')
+    expect(generateTextMock.mock.calls[0][0].prompt).toContain('ASSISTANT: item-30')
+    expect(generateTextMock.mock.calls[1][0].prompt).toContain('USER: item-41')
+    expect(generateTextMock.mock.calls[1][0].prompt).toContain('ASSISTANT: item-50')
+  })
+
+  it('keeps chunk 11-20 aligned with the full projection when an earlier turn has a dangling pointer', async () => {
+    generateTextMock.mockResolvedValue({
+      text: 'aligned chunk 11-20 summary',
+      usage: { outputTokens: 8 },
+      finishReason: 'stop',
+    })
+
+    const baseSupabase = createChatSummariesSupabaseMock({
+      messages: Array.from({ length: 25 }, (_, idx) => ({
+        role: idx % 2 === 0 ? 'user' : 'assistant',
+        content: `m-${idx + 1}`,
+        sequence: idx + 1,
+        chat_id: 'chat-1',
+      })),
+      chatSummaries: [
+        {
+          start_seq: 1,
+          end_seq: 10,
+          chat_id: 'chat-1',
+          level: SUMMARY_LEVEL_CHUNK,
+          summary: 'existing 1-10',
+        },
+      ],
+    })
+
+    // Simulate a dangling pointer in an earlier turn (before chunk 11-20):
+    // m-3 is missing from messages while its turn still points at its ID.
+    const messageRows = baseSupabase.state.messages as Array<Record<string, unknown>>
+    messageRows.splice(2, 1)
+
+    const { loadProjectedConversationMessages } = await import('@/lib/chat/turns')
+    const fullSlice = (
+      await loadProjectedConversationMessages({
+        supabase: baseSupabase as unknown as SupabaseClientType,
+        chatId: 'chat-1',
+      })
+    ).slice(10, 20)
+
+    const { processChunkSummaries } = await import('./chunk-summarizer')
+    await processChunkSummaries({
+      supabase: baseSupabase as unknown as SupabaseClientType,
+      chatId: 'chat-1',
+      userId: 'user-1',
+      model: mockModel,
+      provider: 'google',
+      modelName: 'gemini',
+      totalMessages: 30,
+      previousEnd: 10,
+      chunkPrompt: 'SYS',
+      factPrompt: 'FACT',
+      enableFactGeneration: false,
+    })
+
+    expect(generateTextMock).toHaveBeenCalledTimes(1)
+    const prompt = generateTextMock.mock.calls[0][0].prompt as string
+    const expectedTranscript = fullSlice
+      .map((message) => `${message.role.toUpperCase()}: ${message.content}`)
+      .join('\n')
+    expect(prompt).toContain(expectedTranscript)
+    expect(prompt).toContain('m-12')
+    expect(prompt).toContain('m-21')
+    expect(prompt).not.toContain('m-11')
+  })
+
+  it('skips persisting partial facts for incomplete chunk ranges so backfill can retry once complete', async () => {
+    generateFactEmbeddingMock.mockResolvedValue([0.1, 0.2, 0.3])
+    generateTextMock.mockResolvedValue({
+      text: '- Complete 1-10 fact',
+      finishReason: 'stop',
+    })
+
+    const baseSupabase = createChatSummariesSupabaseMock({
+      messages: Array.from({ length: 9 }, (_, idx) => ({
+        role: idx % 2 === 0 ? 'user' : 'assistant',
+        content: `partial-${idx + 1}`,
+        sequence: idx + 1,
+        chat_id: 'chat-1',
+      })),
+      chatSummaries: [
+        {
+          start_seq: 1,
+          end_seq: 10,
+          chat_id: 'chat-1',
+          level: SUMMARY_LEVEL_CHUNK,
+          summary: 'chunk 1-10',
+        },
+      ],
+      chatFacts: [],
+    })
+
+    const { createChunkFacts, processChunkSummaries } = await import('./chunk-summarizer')
+
+    // Only 9 messages exist for 1-10: must NOT persist partial facts.
+    await createChunkFacts({
+      supabase: baseSupabase as unknown as SupabaseClientType,
+      chatId: 'chat-1',
+      userId: 'user-1',
+      model: mockModel,
+      provider: 'google',
+      modelName: 'gemini',
+      startSeq: 1,
+      endSeq: CHUNK_SIZE,
+      factPrompt: 'FACT',
+    })
+
+    const chatFacts = baseSupabase.state.chatFacts as Array<Record<string, unknown>>
+    expect(generateTextMock).not.toHaveBeenCalled()
+    expect(chatFacts).toHaveLength(0)
+
+    // Once the 10th message is persisted, backfill retries 1-10 and persists facts.
+    const messageRows = baseSupabase.state.messages as Array<Record<string, unknown>>
+    const turnRows = baseSupabase.state.chatTurns as Array<Record<string, unknown>>
+    messageRows.push({
+      id: 'msg-10',
+      role: 'assistant',
+      content: 'partial-10',
+      sequence: 10,
+      chat_id: 'chat-1',
+      turn_id: turnRows[turnRows.length - 1].id,
+      variant_index: 1,
+      message_status: 'completed',
+    })
+    turnRows[turnRows.length - 1].active_assistant_message_id = 'msg-10'
+
+    await processChunkSummaries({
+      supabase: baseSupabase as unknown as SupabaseClientType,
+      chatId: 'chat-1',
+      userId: 'user-1',
+      model: mockModel,
+      provider: 'google',
+      modelName: 'gemini',
+      totalMessages: 20,
+      previousEnd: 10,
+      chunkPrompt: 'SYS',
+      factPrompt: 'FACT',
+    })
+
+    expect(generateTextMock).toHaveBeenCalledTimes(1)
+    expect(chatFacts).toHaveLength(1)
+    expect(chatFacts[0]).toMatchObject({
+      start_seq: 1,
+      end_seq: 10,
+      facts: '- Complete 1-10 fact',
+    })
+  })
+
+  it('does not shift subsequent chunks when a multi-chunk batch returns fewer rows than expected', async () => {
+    generateTextMock.mockResolvedValue({
+      text: 'summary',
+      usage: { outputTokens: 5 },
+      finishReason: 'stop',
+    })
+
+    const baseSupabase = createChatSummariesSupabaseMock({
+      messages: Array.from({ length: 19 }, (_, idx) => ({
+        role: idx % 2 === 0 ? 'user' : 'assistant',
+        content: `m-${idx + 1}`,
+        sequence: idx + 1,
+        chat_id: 'chat-1',
+      })),
+    })
+
+    const { processChunkSummaries } = await import('./chunk-summarizer')
+
+    // Asking for 1-10 and 11-20 when only 19 messages exist:
+    // chunk 1-10 succeeds cleanly with its exact 10 messages, and chunk 11-20 fails cleanly with 9.
+    await expect(
+      processChunkSummaries({
+        supabase: baseSupabase as unknown as SupabaseClientType,
+        chatId: 'chat-1',
+        userId: 'user-1',
+        model: mockModel,
+        provider: 'google',
+        modelName: 'gemini',
+        totalMessages: 30,
+        previousEnd: 0,
+        chunkPrompt: 'SYS',
+        factPrompt: 'FACT',
+        enableFactGeneration: false,
+      }),
+    ).rejects.toThrow('Expected 10 messages for chunk but received 9')
+
+    expect(generateTextMock).toHaveBeenCalledTimes(1)
+    expect(generateTextMock.mock.calls[0][0].prompt).toContain('USER: m-1')
+    expect(generateTextMock.mock.calls[0][0].prompt).toContain('ASSISTANT: m-10')
   })
 })

@@ -2,14 +2,11 @@ import type { SanitizedMessage } from '@/lib/chat-summaries'
 import { readMaybeSingleQuery, readRowsQuery } from '@/lib/supabase/query'
 import { MESSAGE_STATUS_GENERATING, MESSAGE_STATUS_SUPERSEDED } from './message-status'
 import {
+  PROJECTION_PAGE_SIZE,
   buildProjectedConversationMessages,
-  countTurnsWithActiveAssistantMessage,
-  countProjectedConversationMessagesUpToTurnIndex,
-  countTurnsWithUserMessage,
   getLowerSequenceBound,
   getTurnMessageIds,
   loadLatestActiveAssistantMessageId,
-  loadLatestTurnIndex,
   loadMessageRowsByIds,
   loadProjectedMessagesByIds,
   loadStandaloneSystemMessages,
@@ -29,36 +26,6 @@ export type GenerationTranscriptMetrics = {
   fetchedMessageCount: number
   transcriptMessageCount: number
   excludedAssistant: boolean
-}
-
-async function findTurnIndexForConversationOrdinal({
-  ordinal,
-  low,
-  high,
-  getConversationCountAtTurnIndex,
-}: {
-  ordinal: number
-  low: number
-  high: number
-  getConversationCountAtTurnIndex: (turnIndex: number) => Promise<number>
-}): Promise<number | null> {
-  let left = low
-  let right = high
-  let resolvedTurnIndex: number | null = null
-
-  while (left <= right) {
-    const mid = Math.floor((left + right) / 2)
-    const messageCount = await getConversationCountAtTurnIndex(mid)
-
-    if (messageCount >= ordinal) {
-      resolvedTurnIndex = mid
-      right = mid - 1
-    } else {
-      left = mid + 1
-    }
-  }
-
-  return resolvedTurnIndex
 }
 
 export async function loadGenerationTranscript({
@@ -376,85 +343,39 @@ export async function loadProjectedConversationRange({
     return []
   }
 
-  const latestTurnIndex = await loadLatestTurnIndex({
-    supabase,
-    chatId,
-  })
-
-  if (latestTurnIndex === null) {
-    return []
+  if (typeof supabase.rpc !== 'function') {
+    throw new Error(
+      'Failed to load projected conversation range: Supabase client does not support rpc',
+    )
   }
 
-  const conversationCountCache = new Map<number, Promise<number>>()
-  const getConversationCountAtTurnIndex = (turnIndex: number) => {
-    if (turnIndex < 1) {
-      return Promise.resolve(0)
-    }
+  const messages: ProjectedConversationMessage[] = []
+  let cursorStart = normalizedStartOrdinal
 
-    const cachedCount = conversationCountCache.get(turnIndex)
-    if (cachedCount) {
-      return cachedCount
-    }
-
-    const nextCount = countProjectedConversationMessagesUpToTurnIndex({
-      supabase,
-      chatId,
-      maxTurnIndex: turnIndex,
+  while (cursorStart <= normalizedEndOrdinal) {
+    const windowEnd = Math.min(normalizedEndOrdinal, cursorStart + PROJECTION_PAGE_SIZE - 1)
+    const expectedWindowSize = windowEnd - cursorStart + 1
+    const { data, error } = await supabase.rpc('get_projected_conversation_range', {
+      p_chat_id: chatId,
+      p_start_ordinal: cursorStart,
+      p_end_ordinal: windowEnd,
     })
-    conversationCountCache.set(turnIndex, nextCount)
-    return nextCount
+
+    if (error) {
+      throw new Error(`Failed to load projected conversation range: ${error.message}`)
+    }
+
+    const page = (data ?? []) as ProjectedConversationMessage[]
+    messages.push(...page)
+
+    if (page.length < expectedWindowSize) {
+      break
+    }
+
+    cursorStart = windowEnd + 1
   }
 
-  const totalMessageCount = await getConversationCountAtTurnIndex(latestTurnIndex)
-  if (totalMessageCount === 0) {
-    return []
-  }
-
-  const boundedEndOrdinal = Math.min(normalizedEndOrdinal, totalMessageCount)
-  if (normalizedStartOrdinal > boundedEndOrdinal) {
-    return []
-  }
-
-  const startTurnIndex = await findTurnIndexForConversationOrdinal({
-    ordinal: normalizedStartOrdinal,
-    low: 1,
-    high: latestTurnIndex,
-    getConversationCountAtTurnIndex,
-  })
-  const endTurnIndex = await findTurnIndexForConversationOrdinal({
-    ordinal: boundedEndOrdinal,
-    low: startTurnIndex ?? 1,
-    high: latestTurnIndex,
-    getConversationCountAtTurnIndex,
-  })
-
-  if (startTurnIndex === null || endTurnIndex === null) {
-    return []
-  }
-
-  const turns = await loadTurnsForChat({
-    supabase,
-    chatId,
-    ascending: true,
-    minTurnIndex: startTurnIndex,
-    maxTurnIndex: endTurnIndex,
-  })
-
-  const messageMap = await loadProjectedMessagesByIds({
-    supabase,
-    messageIds: turns.flatMap((turn) => getTurnMessageIds(turn)),
-  })
-
-  const projectedMessages = buildProjectedConversationMessages({
-    turns,
-    messageMap,
-  })
-  const conversationCountBeforeStartTurn =
-    startTurnIndex > 1 ? await getConversationCountAtTurnIndex(startTurnIndex - 1) : 0
-  const sliceStart = normalizedStartOrdinal - conversationCountBeforeStartTurn - 1
-  const sliceEnd = sliceStart + (boundedEndOrdinal - normalizedStartOrdinal + 1)
-
-  return projectedMessages.slice(sliceStart, sliceEnd)
+  return messages
 }
 
 export async function loadLatestProjectedMessage({
@@ -543,17 +464,12 @@ export async function countProjectedChatMessages({
   supabase: TurnClient
   chatId: string
 }): Promise<number> {
-  let userMessageCount: number
-  let activeAssistantCount: number
+  let conversationCount: number
   let systemCountResult: { count: number | null; error: { message: string } | null }
 
   try {
-    ;[userMessageCount, activeAssistantCount, systemCountResult] = await Promise.all([
-      countTurnsWithUserMessage({
-        supabase,
-        chatId,
-      }),
-      countTurnsWithActiveAssistantMessage({
+    ;[conversationCount, systemCountResult] = await Promise.all([
+      countProjectedConversationMessages({
         supabase,
         chatId,
       }),
@@ -574,7 +490,7 @@ export async function countProjectedChatMessages({
     throw new Error(`Failed to count projected system messages: ${systemCountResult.error.message}`)
   }
 
-  return userMessageCount + activeAssistantCount + (systemCountResult.count ?? 0)
+  return conversationCount + (systemCountResult.count ?? 0)
 }
 
 export async function countProjectedConversationMessages({
@@ -586,25 +502,26 @@ export async function countProjectedConversationMessages({
   chatId: string
   excludeAssistantForTurnId?: string | null
 }): Promise<number> {
-  let userMessageCount: number
-  let activeAssistantCount: number
-
-  try {
-    ;[userMessageCount, activeAssistantCount] = await Promise.all([
-      countTurnsWithUserMessage({
-        supabase,
-        chatId,
-      }),
-      countTurnsWithActiveAssistantMessage({
-        supabase,
-        chatId,
-        excludeTurnId: excludeAssistantForTurnId,
-      }),
-    ])
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    throw new Error(`Failed to count projected conversation messages: ${message}`)
+  if (typeof supabase.rpc !== 'function') {
+    throw new Error(
+      'Failed to count projected conversation messages: Supabase client does not support rpc',
+    )
   }
 
-  return userMessageCount + activeAssistantCount
+  const params = excludeAssistantForTurnId
+    ? {
+        p_chat_id: chatId,
+        p_exclude_assistant_turn_id: excludeAssistantForTurnId,
+      }
+    : {
+        p_chat_id: chatId,
+      }
+
+  const { data, error } = await supabase.rpc('count_projected_conversation_messages', params)
+
+  if (error) {
+    throw new Error(`Failed to count projected conversation messages: ${error.message}`)
+  }
+
+  return typeof data === 'number' ? data : Number(data ?? 0)
 }

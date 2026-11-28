@@ -1,7 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database, ChatTurn, Message, MessageInsert } from '@/types/database.types'
 
-export type TurnClient = Pick<SupabaseClient<Database>, 'from'>
+export type TurnClient = Pick<SupabaseClient<Database>, 'from'> & {
+  rpc?: SupabaseClient<Database>['rpc']
+}
 
 export type TurnSequenceRow = Pick<ChatTurn, 'turn_index'>
 export type PersistedTurnRow = Pick<

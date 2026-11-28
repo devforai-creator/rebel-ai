@@ -130,6 +130,7 @@ export interface CreateChunkSummaryOptions {
   systemPrompt: string
   expectedMessageCount?: number | null
   transcriptMessages?: MessageTranscriptRow[]
+  transcriptStartSeq?: number
 }
 
 // Create chunk facts options
@@ -144,6 +145,9 @@ export interface CreateChunkFactsOptions {
   endSeq: number
   factPrompt: string
   transcriptMessages?: MessageTranscriptRow[]
+  transcriptStartSeq?: number
+  replaceExisting?: boolean
+  throwOnError?: boolean
 }
 
 // Higher level summary options

@@ -10,7 +10,7 @@ import type {
 import { PROJECTED_CHAT_MESSAGE_COLUMNS } from './turn-types'
 
 const MESSAGE_ID_QUERY_CHUNK_SIZE = 100
-const PROJECTION_PAGE_SIZE = 1000
+export const PROJECTION_PAGE_SIZE = 1000
 
 export async function loadMessageRowsByIds<Row extends { id: string }>({
   supabase,

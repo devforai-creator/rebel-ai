@@ -180,10 +180,18 @@ function createSupabaseStub(options?: {
       }
       throw new Error(`Unexpected table: ${table}`)
     },
-    rpc: async () => ({
-      data: options?.ragFactsData ?? [],
-      error: options?.ragError ?? null,
-    }),
+    rpc: async (name: string) => {
+      if (name === 'count_projected_conversation_messages') {
+        if (latestSequenceError) {
+          return { data: null, error: latestSequenceError }
+        }
+        return { data: latestSequence ?? 0, error: null }
+      }
+      return {
+        data: options?.ragFactsData ?? [],
+        error: options?.ragError ?? null,
+      }
+    },
   } as unknown as ChatSummariesSupabaseClient
 }
 

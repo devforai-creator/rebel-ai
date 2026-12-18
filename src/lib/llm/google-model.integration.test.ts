@@ -4,6 +4,7 @@ import { buildLanguageModel } from './model-factory'
 import { getProviderOptions } from './provider-options'
 import { resolveInvocationSamplingOptions } from './invocation-sampling'
 import { LLM_OUTPUT_LIMITS } from './output-limits'
+import { getReasoningControl } from './reasoning'
 import { estimateUsageCost } from '@/lib/model-pricing'
 
 afterEach(() => {
@@ -11,11 +12,12 @@ afterEach(() => {
 })
 
 describe.each([
-  ['gemini-4-carbon', 1],
-  ['gemini-4-argon', 1],
+  ['gemini-4-carbon', 2],
+  ['gemini-4-argon', 2],
   ['gemini-4-neon', 1.5],
+  ['gemini-helium', 0.75],
 ])('%s SDK request contract', (modelName, priceMultiplier) => {
-  it.each(['low', 'medium', 'high'] as const)(
+  it.each(getReasoningControl('google', modelName)!.levels)(
     'sends %s thinking through the installed SDK',
     async (effort) => {
       const fetchMock = vi.fn().mockResolvedValue(
@@ -142,7 +144,7 @@ describe.each([
     })
     const cost = estimateUsageCost({
       provider: 'google',
-      pricingTimestamp: '2026-11-19T00:00:00Z',
+      pricingTimestamp: '2026-12-18T00:00:00Z',
       modelName,
       promptTokens: result.totalUsage.inputTokens,
       completionTokens: result.totalUsage.outputTokens,

@@ -404,12 +404,28 @@ describe('Model Registry', () => {
           flexRates: { input: 1, output: 5, cachedInput: 0.05 },
         },
       ])
-      expect(listUiModelIdsByProvider('google').slice(0, 2)).toEqual([
-        'gemini-4-carbon',
-        'gemini-4-argon',
-      ])
-      expect(getDefaultModelForProvider('google')).toBe('gemini-2.5-flash')
     })
+  })
+
+  it('lists Helium before Hydrogen and preserves the Google defaults', () => {
+    const expected = [
+      'gemini-4-carbon',
+      'gemini-4-argon',
+      'gemini-4-neon',
+      'gemini-helium',
+      'gemini-4-hydrogen',
+      'gemini-3.8-flash',
+      'gemini-3.7-flash',
+      'gemini-3.6-flash',
+      'gemini-3.5-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-3.1-flash-lite',
+    ]
+    expect(listUiModelIdsByProvider('google').slice(0, expected.length)).toEqual(expected)
+    expect(getDefaultModelForProvider('google')).toBe('gemini-2.5-flash')
+    expect(getDefaultModelForProvider('google', { lightweight: true })).toBe(
+      'gemini-3.5-flash-lite',
+    )
   })
 
   it('offers Gemini 4 Neon with paid-tier pricing and implicit caching', () => {
@@ -434,18 +450,19 @@ describe('Model Registry', () => {
     ])
   })
 
-  it('offers Gemini 4 Hydrogen with paid-tier pricing and implicit caching', () => {
-    const modelName = 'gemini-4-hydrogen'
-
+  it.each([
+    ['gemini-helium', 'Gemini Helium', ['minimal', 'low', 'medium', 'high']],
+    ['gemini-4-hydrogen', 'Gemini 4 Hydrogen', ['low', 'medium', 'high']],
+  ])('offers %s with paid-tier pricing and implicit caching', (modelName, displayName, levels) => {
     expect(findModelDefinition({ provider: 'google', modelName })).toMatchObject({
       id: modelName,
-      displayName: 'Gemini 4 Hydrogen',
+      displayName,
       features: {
         flex: true,
         promptCaching: 'implicit-only',
         promptCacheMinTokens: 4096,
         reasoning: true,
-        reasoningControl: { levels: ['low', 'medium', 'high'], defaultLevel: 'high' },
+        reasoningControl: { levels, defaultLevel: 'high' },
       },
     })
     expect(getModelPricingTiers({ provider: 'google', modelName })).toEqual([
@@ -453,12 +470,6 @@ describe('Model Registry', () => {
         rates: { input: 1.5, output: 7.5, cachedInput: 0.075 },
         flexRates: { input: 0.75, output: 3.75, cachedInput: 0.0375 },
       },
-    ])
-    expect(listUiModelIdsByProvider('google').slice(1, 5)).toEqual([
-      'gemini-4-argon',
-      'gemini-4-neon',
-      modelName,
-      'gemini-3.8-flash',
     ])
   })
 
@@ -488,13 +499,6 @@ describe('Model Registry', () => {
           ?.promptCacheMinTokens,
       ).toBe(4096)
     })
-
-    it('appears after Gemini 4 Hydrogen without changing the default model', () => {
-      const ids = listUiModelIdsByProvider('google')
-
-      expect(ids[4]).toBe('gemini-3.8-flash')
-      expect(getDefaultModelForProvider('google')).toBe('gemini-2.5-flash')
-    })
   })
 
   describe('Gemini 3.7 Flash registration', () => {
@@ -523,14 +527,6 @@ describe('Model Registry', () => {
           ?.promptCacheMinTokens,
       ).toBe(4096)
     })
-
-    it('appears after Gemini 3.8 Flash without changing the default model', () => {
-      const ids = listUiModelIdsByProvider('google')
-
-      expect(ids[4]).toBe('gemini-3.8-flash')
-      expect(ids[5]).toBe('gemini-3.7-flash')
-      expect(getDefaultModelForProvider('google')).toBe('gemini-2.5-flash')
-    })
   })
 
   describe('Gemini 3.6 Flash registration', () => {
@@ -554,14 +550,6 @@ describe('Model Registry', () => {
       expect(tiers![0].rates.input).toBe(0.75)
       expect(tiers![0].rates.output).toBe(3.75)
       expect(tiers![0].rates.cachedInput).toBe(0.075)
-    })
-
-    it('appears after Gemini 3.7 Flash without changing the default model', () => {
-      const ids = listUiModelIdsByProvider('google')
-
-      expect(ids[5]).toBe('gemini-3.7-flash')
-      expect(ids[6]).toBe('gemini-3.6-flash')
-      expect(getDefaultModelForProvider('google')).toBe('gemini-2.5-flash')
     })
   })
 
@@ -587,13 +575,6 @@ describe('Model Registry', () => {
       expect(tiers![0].rates.output).toBe(9)
       expect(tiers![0].rates.cachedInput).toBe(0.15)
     })
-
-    it('appears after Gemini 3.6 Flash in the Google UI model list', () => {
-      const ids = listUiModelIdsByProvider('google')
-
-      expect(ids[6]).toBe('gemini-3.6-flash')
-      expect(ids[7]).toBe('gemini-3.5-flash')
-    })
   })
 
   describe('Gemini 3.5 Flash-Lite registration', () => {
@@ -618,16 +599,6 @@ describe('Model Registry', () => {
       expect(tiers![0].rates.output).toBe(2.5)
       expect(tiers![0].rates.cachedInput).toBe(0.03)
     })
-
-    it('appears near the top of the Google UI model list and backs lightweight defaults', () => {
-      const ids = listUiModelIdsByProvider('google')
-
-      expect(ids[7]).toBe('gemini-3.5-flash')
-      expect(ids[8]).toBe('gemini-3.5-flash-lite')
-      expect(getDefaultModelForProvider('google', { lightweight: true })).toBe(
-        'gemini-3.5-flash-lite',
-      )
-    })
   })
 
   describe('Gemini 3.1 Flash-Lite registration', () => {
@@ -651,12 +622,6 @@ describe('Model Registry', () => {
       expect(tiers![0].rates.input).toBe(0.25)
       expect(tiers![0].rates.output).toBe(1.5)
       expect(tiers![0].rates.cachedInput).toBe(0.025)
-    })
-
-    it('remains available after the newer Flash models', () => {
-      const ids = listUiModelIdsByProvider('google')
-
-      expect(ids[9]).toBe('gemini-3.1-flash-lite')
     })
   })
 

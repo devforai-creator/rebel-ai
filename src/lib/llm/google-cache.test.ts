@@ -67,7 +67,7 @@ describe('google-cache', () => {
   })
 
   describe('getGoogleCacheMinTokens', () => {
-    it.each(['gemini-4-carbon', 'gemini-4-argon'])(
+    it.each(['gemini-4-carbon', 'gemini-4-argon', 'gemini-helium'])(
       'does not enable explicit caching for %s',
       (modelName) => {
         expect(getGoogleCacheMinTokens(modelName)).toBeNull()

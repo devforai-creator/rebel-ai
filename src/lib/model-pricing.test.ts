@@ -508,19 +508,22 @@ describe('estimateUsageCost', () => {
       expect(result!.completionCost).toBeCloseTo(0.005, 6)
     })
 
-    it('uses Claude Sonnet 5.5 reduced cache-read pricing', () => {
-      const estimate = estimateUsageCost({
-        provider: 'anthropic',
-        modelName: 'claude-sonnet-5-5',
-        promptTokens: 2_000,
-        completionTokens: 500,
-        cachedInputTokens: 8_000,
-      })
+    it.each(['claude-sonnet-5-5', 'claude-sonnet-5-6'])(
+      'uses %s reduced cache-read pricing',
+      (modelName) => {
+        const estimate = estimateUsageCost({
+          provider: 'anthropic',
+          modelName,
+          promptTokens: 2_000,
+          completionTokens: 500,
+          cachedInputTokens: 8_000,
+        })
 
-      expect(estimate?.promptCost).toBeCloseTo(0.004, 8)
-      expect(estimate?.cachedInputCost).toBeCloseTo(0.0008, 8)
-      expect(estimate?.completionCost).toBeCloseTo(0.005, 8)
-    })
+        expect(estimate?.promptCost).toBeCloseTo(0.004, 8)
+        expect(estimate?.cachedInputCost).toBeCloseTo(0.0008, 8)
+        expect(estimate?.completionCost).toBeCloseTo(0.005, 8)
+      },
+    )
 
     it.each([
       [99_999, 0, 0, 0.1, 0.5, 0.01],
@@ -558,19 +561,22 @@ describe('estimateUsageCost', () => {
       },
     )
 
-    it('uses Claude Opus 5.5 standard and cached-input rates', () => {
-      const estimate = estimateUsageCost({
-        provider: 'anthropic',
-        modelName: 'claude-opus-5-5',
-        promptTokens: 10000,
-        completionTokens: 1000,
-        cachedInputTokens: 5000,
-      })
+    it.each(['claude-opus-5-5', 'claude-opus-5-6'])(
+      'uses %s standard and cached-input rates',
+      (modelName) => {
+        const estimate = estimateUsageCost({
+          provider: 'anthropic',
+          modelName,
+          promptTokens: 10000,
+          completionTokens: 1000,
+          cachedInputTokens: 5000,
+        })
 
-      expect(estimate?.promptCost).toBeCloseTo(0.04, 6)
-      expect(estimate?.cachedInputCost).toBeCloseTo(0.001, 6)
-      expect(estimate?.completionCost).toBeCloseTo(0.02, 6)
-    })
+        expect(estimate?.promptCost).toBeCloseTo(0.04, 6)
+        expect(estimate?.cachedInputCost).toBeCloseTo(0.001, 6)
+        expect(estimate?.completionCost).toBeCloseTo(0.02, 6)
+      },
+    )
 
     it('should apply 0.5x multiplier for Anthropic batch jobs', () => {
       const params: UsageCostParams = {

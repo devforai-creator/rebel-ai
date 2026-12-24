@@ -11,6 +11,8 @@ afterEach(() => {
 
 describe('Claude SDK request contracts', () => {
   it.each([
+    { modelName: 'claude-opus-5-6', toolChoice: 'auto', adaptiveThinking: true },
+    { modelName: 'claude-sonnet-5-6', toolChoice: 'auto', adaptiveThinking: true },
     { modelName: 'claude-fable-5-2', toolChoice: 'auto', adaptiveThinking: true },
     { modelName: 'claude-sonnet-5-5', toolChoice: 'auto', adaptiveThinking: false },
     { modelName: 'claude-haiku-5-5', toolChoice: 'any', adaptiveThinking: false },

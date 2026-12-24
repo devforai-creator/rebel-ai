@@ -276,21 +276,26 @@ describe('Model Registry', () => {
       ])
     })
 
-    it('registers Claude Opus 5.5 with always-on thinking and auto tool choice', () => {
-      expect(listUiModelIdsByProvider('anthropic')[0]).toBe('claude-opus-5-5')
-      expect(getModelFeatures({ provider: 'anthropic', modelName: 'claude-opus-5-5' })).toEqual({
-        anthropicThinking: 'adaptive-always-on',
-        batchChat: true,
-        promptCacheMinTokens: 512,
-        requiredToolChoice: false,
-      })
-      expect(
-        supportsRequiredToolChoice({ provider: 'anthropic', modelName: 'claude-opus-5-5' }),
-      ).toBe(false)
-    })
+    it.each(['claude-opus-5-5', 'claude-opus-5-6', 'claude-sonnet-5-6'])(
+      'registers %s with always-on thinking and auto tool choice',
+      (modelName) => {
+        expect(listUiModelIdsByProvider('anthropic')).toContain(modelName)
+        expect(findModelDefinition({ modelName: `global.anthropic.${modelName}` })?.id).toBe(
+          modelName,
+        )
+        expect(getModelFeatures({ provider: 'anthropic', modelName })).toEqual({
+          anthropicThinking: 'adaptive-always-on',
+          batchChat: true,
+          promptCacheMinTokens: 512,
+          requiredToolChoice: false,
+        })
+        expect(supportsRequiredToolChoice({ provider: 'anthropic', modelName })).toBe(false)
+      },
+    )
 
-    it('lists Fable models newest first after Claude Opus 5.5', () => {
-      expect(listUiModelIdsByProvider('anthropic').slice(0, 4)).toEqual([
+    it('lists recent Opus and Fable models newest first within each family', () => {
+      expect(listUiModelIdsByProvider('anthropic').slice(0, 5)).toEqual([
+        'claude-opus-5-6',
         'claude-opus-5-5',
         'claude-fable-5-2',
         'claude-fable-5-1',

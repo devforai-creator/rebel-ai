@@ -17,6 +17,24 @@ const openaiCredential = {
 
 describe('LLM model selection', () => {
   it.each([
+    ['claude-opus-5-6', 'Claude Opus 5.6', 'claude-opus-5-5'],
+    ['claude-sonnet-5-6', 'Claude Sonnet 5.6', 'claude-sonnet-5-5'],
+  ])('offers %s while preserving the saved 5.5 preference', (modelName, displayName, previous) => {
+    const credential: LlmCredentialOption = {
+      id: 'anthropic-key',
+      provider: 'anthropic',
+      model_preference: previous,
+    }
+    const input = { credentials: [credential], apiKeyId: credential.id }
+
+    expect(buildLlmModelOptions(input.credentials)).toContainEqual(
+      expect.objectContaining({ modelName, displayName }),
+    )
+    expect(resolveLlmModelSelection({ ...input, modelName })?.modelName).toBe(modelName)
+    expect(resolveLlmModelSelection(input)?.modelName).toBe(previous)
+  })
+
+  it.each([
     ['gemini-4-carbon', 'Gemini 4 Carbon'],
     ['gemini-4-argon', 'Gemini 4 Argon'],
     ['gemini-4-neon', 'Gemini 4 Neon'],

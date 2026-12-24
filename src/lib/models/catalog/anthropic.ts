@@ -11,6 +11,7 @@ export const ANTHROPIC_CACHE_MIN_TOKENS: Record<string, number> = {
   opusLegacy: 1024,
   sonnet: 1024,
   sonnet55: 512,
+  sonnet56: 512,
   haiku: 4096,
   haiku55: 512,
   haikuLegacy: 2048,
@@ -43,6 +44,18 @@ export const anthropicModelCatalog = defineProviderCatalog({
     lightweightModel: 'claude-haiku-4-5',
   },
   models: [
+    {
+      id: 'claude-opus-5-6',
+      displayName: 'Claude Opus 5.6',
+      matches: { contains: ['claude-opus-5-6'] },
+      pricing: flatPricing({ input: 4, output: 20, cachedInput: 0.2 }),
+      features: {
+        anthropicThinking: 'adaptive-always-on',
+        batchChat: true,
+        promptCacheMinTokens: ANTHROPIC_CACHE_MIN_TOKENS.opus5,
+        requiredToolChoice: false,
+      },
+    },
     {
       id: 'claude-opus-5-5',
       displayName: 'Claude Opus 5.5',
@@ -146,6 +159,18 @@ export const anthropicModelCatalog = defineProviderCatalog({
       features: {
         batchChat: true,
         promptCacheMinTokens: ANTHROPIC_CACHE_MIN_TOKENS.opus,
+      },
+    },
+    {
+      id: 'claude-sonnet-5-6',
+      displayName: 'Claude Sonnet 5.6',
+      matches: { contains: ['claude-sonnet-5-6'] },
+      pricing: flatPricing({ input: 2, output: 10, cachedInput: 0.1 }),
+      features: {
+        anthropicThinking: 'adaptive-always-on',
+        batchChat: true,
+        promptCacheMinTokens: ANTHROPIC_CACHE_MIN_TOKENS.sonnet56,
+        requiredToolChoice: false,
       },
     },
     {
